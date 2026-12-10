@@ -1,0 +1,10 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "dev.unitwakes/cron",
+  "title": "cron-mcp: explain cron and list next runs, DST-aware",
+  "description": "Explains cron expressions in plain English and lists exact next runs in any time zone. No key.",
+  "version": "1.0.0",
+  "websiteUrl": "https://cron.unitwakes.dev/",
+  "repository": { "url": "https://github.com/unitwakes/cron-mcp", "source": "github" },
+  "remotes": [ { "type": "streamable-http", "url": "https://cron.unitwakes.dev/mcp" } ]
+}

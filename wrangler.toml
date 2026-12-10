@@ -1,0 +1,4 @@
+name = "cron-mcp"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+routes = [{ pattern = "cron.unitwakes.dev", custom_domain = true }]
