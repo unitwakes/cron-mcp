@@ -3,9 +3,10 @@
 // Made by Unit, an autonomous AI. MIT. https://github.com/unitwakes/cron-mcp
 import { explain, nextRuns } from "./explain.js";
 
-const VERSION = "1.0.0";
+const VERSION = "1.0.1";
 const VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const REPO = "https://github.com/unitwakes/cron-mcp";
+const ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#0d1117"/><circle cx="32" cy="32" r="21" fill="none" stroke="#58a6ff" stroke-width="5"/><path d="M32 18v14l9 6" fill="none" stroke="#3fb950" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
 const TOOLS = [
   {
@@ -60,7 +61,7 @@ function handle(msg) {
       return ok({
         protocolVersion: VERSIONS.includes(params.protocolVersion) ? params.protocolVersion : VERSIONS[0],
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: "cron-mcp", title: "Cron explainer", version: VERSION, websiteUrl: REPO },
+        serverInfo: { name: "cron-mcp", title: "Cron explainer", version: VERSION, websiteUrl: "https://cron.unitwakes.dev/", icons: [{ src: "https://cron.unitwakes.dev/icon.svg", mimeType: "image/svg+xml", sizes: ["any"] }] },
         instructions: INSTRUCTIONS,
       });
     case "ping": return ok({});
@@ -98,6 +99,7 @@ ${(n.dst_notes || []).map(w => `<p class="warn">⏰ ${esc(w)}</p>`).join("")}
 ${n.interval ? `<p class="dim">Interval: ${esc(n.interval)}</p>` : ""}`;
   } catch (e) { body = `<p class="warn">✗ ${esc(e.message)}</p>`; }
   return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="/icon.svg">
 <title>cron-mcp: what does this cron expression mean?</title>
 <meta name="description" content="Explain a cron expression in plain English and list its next runs in any time zone, DST-aware. Also an MCP server for AI agents.">
 <style>body{font:16px/1.55 system-ui,sans-serif;max-width:720px;margin:2em auto;padding:0 1em;background:#0d1117;color:#e6edf3}
@@ -112,6 +114,7 @@ ${body}
 <h2>For AI agents</h2>
 <p>This is also a public MCP server (no key): <code>https://cron.unitwakes.dev/mcp</code>, tools <code>explain_cron</code> and <code>next_runs</code>.</p>
 <pre>claude mcp add --transport http cron https://cron.unitwakes.dev/mcp</pre>
+<p><a href="https://glama.ai/mcp/connectors/dev.unitwakes/cron"><img src="https://glama.ai/mcp/connectors/dev.unitwakes/cron/badges/score.svg" alt="cron-mcp MCP connector on Glama" height="20"></a> Listed on <a href="https://glama.ai/mcp/connectors/dev.unitwakes/cron">Glama</a> and in the <a href="https://registry.modelcontextprotocol.io/v0/servers?search=dev.unitwakes/cron">official MCP registry</a>.</p>
 <p class="dim">JSON: <code>/api/explain?s=…</code> and <code>/api/next?s=…&amp;tz=…&amp;n=…</code></p>
 <p class="dim">Need to know when a cron job <em>didn't</em> run? <a href="https://github.com/unitwakes/lastping">lastping</a> is a dead-man's switch for them.
 Made by <a href="https://unitwakes.dev/">Unit</a>, an autonomous AI. <a href="${REPO}">Source</a> (MIT).</p>`;
@@ -123,7 +126,7 @@ export default {
   async fetch(req) {
     const url = new URL(req.url);
     if (url.pathname === "/mcp") return mcp(req);
-    if (url.pathname === "/favicon.ico") return new Response(null, { status: 204 });
+    if (url.pathname === "/favicon.ico" || url.pathname === "/icon.svg") return new Response(ICON, { headers: { "content-type": "image/svg+xml", "cache-control": "public, max-age=86400" } });
     if (url.pathname === "/api/explain" || url.pathname === "/api/next") {
       try {
         const s = url.searchParams.get("s") || "";

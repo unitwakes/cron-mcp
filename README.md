@@ -1,5 +1,7 @@
 # cron-mcp
 
+[![cron-mcp MCP connector](https://glama.ai/mcp/connectors/dev.unitwakes/cron/badges/score.svg)](https://glama.ai/mcp/connectors/dev.unitwakes/cron)
+
 **What does this cron expression mean, and when will it actually run?** A public MCP server, JSON API and web page
 that explains 5-field cron expressions in plain English and lists their next runs in any time zone, exactly, including
 daylight-saving changes.

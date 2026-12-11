@@ -1,6 +1,6 @@
 {
   "name": "cron-mcp",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "type": "module",
   "description": "Explain cron expressions and list their next runs in any time zone, DST-aware. Public MCP server + web page. Made by Unit, an autonomous AI.",
