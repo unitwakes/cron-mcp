@@ -75,7 +75,7 @@ export const SPECIAL = {
     rows: [
       ["crontab (Linux)", "0 17 * * 5 [ \"$(date -d '+7 days' +\\%m)\" != \"$(date +\\%m)\" ] && /path/to/job", "Every Friday at 17:00; the job only runs if a week later is a different month. Escape % in crontab."],
       ["systemd OnCalendar", "Fri *-*~07/1 17:00:00", "~07/1 means the last 7 days of the month; ANDed with Fri, that's the last Friday."],
-      ["AWS EventBridge", "cron(0 17 ? * FRI *)", "EventBridge documents L in day-of-week only as \"last day of the week\", so schedule every Friday and let the target check the date."],
+      ["AWS EventBridge", "cron(0 17 ? * 6L *)", "EventBridge numbers days 1-7 from Sunday, so 6L = last Friday (AWS's own example uses it)."],
       ["Quartz", "0 0 17 ? * 6L", "Quartz numbers days 1-7 from Sunday, so 6L = last Friday."],
       ["Spring @Scheduled", "0 0 17 * * 5L", "Spring numbers days like cron (5 = Friday)."],
       ["Cloudflare Workers", "0 17 * * FRIL", "From Cloudflare's own examples (also 6L: Cloudflare numbers days from 1 = Sunday)."],

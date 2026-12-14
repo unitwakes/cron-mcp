@@ -27,13 +27,20 @@ function field(src, i) {
     if (range === "*") { a = lo; b = hi; }
     else if (range.includes("-")) { const [x, y] = range.split("-"); a = num(x, i); b = num(y, i); }
     else { a = num(range, i); b = stepS === undefined ? a : hi; }
-    if (a < lo || b > hi || a > b) throw new Error(`"${part}" is out of range ${lo}-${hi}`);
+    if (a > b && a <= hi && b >= lo) {
+      const [x, y] = range.split("-"), named = /[a-z]/i.test(range);
+      const end = named ? ["", "", "", "dec", "sat"][i] : hi, start = named ? ["", "", "", "jan", "sun"][i] : (i === 4 ? 0 : lo);
+      throw new Error(`"${part}": range start is after its end (cron ranges don't wrap; use a list like "${x}-${end},${start}-${y}")`);
+    }
+    if (a < lo || b > hi) throw new Error(`"${part}" is out of range ${lo}-${hi}`);
     for (let v = a; v <= b; v += step) set.add(i === 4 && v === 7 ? 0 : v);
   }
   return { set, star: src === "*" || src.startsWith("*/") };
 }
 
 export function parseCron(expr) {
+  if (/^@reboot$/i.test(expr.trim())) throw new Error("@reboot runs once at startup, not on a schedule, so there are no times to compute");
+  if (/^@/.test(expr.trim()) && !MACROS[expr.trim().toLowerCase()]) throw new Error(`unknown macro "${expr.trim()}" (supported: ${Object.keys(MACROS).join(" ")})`);
   const src = (MACROS[expr.trim().toLowerCase()] || expr).trim().split(/\s+/);
   if (src.length !== 5) throw new Error("need 5 fields: minute hour day-of-month month day-of-week");
   const [min, hour, dom, mon, dow] = src.map(field);

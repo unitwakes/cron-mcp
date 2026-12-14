@@ -105,7 +105,7 @@ await t("convert: targets", () => {
 
 await t("convert: systemd OnCalendar matches systemd-analyze", () => {
   let sa; try { execFileSync("systemd-analyze", ["--version"]); sa = true; } catch { console.log("   (skipped: no systemd-analyze)"); return; }
-  const exprs = [...COMMON.map(c => c[2]), "0 12 1 * mon", "0 9 */2 * 1-5", "23 0-20/2 * * *", "0 0 29 2 *", "*/7 * * * *"];
+  const exprs = [...COMMON.map(c => c[2]), "0 0 * * 0-2", "0 0 * * 1-5,0", "0 0 * * sun,sat", "0 12 1 * mon", "0 9 */2 * 1-5", "23 0-20/2 * * *", "0 0 29 2 *", "*/7 * * * *"];
   const base = Date.parse("2026-12-14T00:00:00Z") / 1000;
   for (const e of exprs) {
     const c = parseCron(e); let t = base; const want = [];
@@ -117,6 +117,17 @@ await t("convert: systemd OnCalendar matches systemd-analyze", () => {
     }
     assert.deepEqual([...got].sort().slice(0, 6), want, e);
   }
+});
+
+await t("blind-test fixes", () => {
+  assert.deepEqual(convert("0 0 * * 0-2").systemd.OnCalendar, ["Mon,Tue,Sun *-*-* 00:00:00"]);
+  assert.deepEqual(convert("0 0 * * 1-5,0").systemd.OnCalendar, ["Mon..Fri,Sun *-*-* 00:00:00"]);
+  assert.equal(convert("0 0 * * 0-6").notes.length, 0);
+  assert.match(convert("0 0 30 2 *").warnings.join(), /Never runs/);
+  assert.match(explain("*/90 * * * *").warnings.join(), /larger than the field's range/);
+  assert.throws(() => explain("0 0 * * fri-mon"), /range start is after its end/);
+  assert.throws(() => explain("@reboot"), /startup/);
+  assert.equal(explain("@WEEKLY").normalized, "0 0 * * 0");
 });
 
 await t("schedule pages, sitemap, robots", async () => {

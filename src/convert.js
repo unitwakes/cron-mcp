@@ -3,6 +3,7 @@
 // The tricky part is day-of-month + day-of-week: standard cron ORs them when both are restricted,
 // systemd ANDs them, and EventBridge/Quartz don't allow both at all. In that case we emit two schedules.
 import { parseCron } from "./cron.js";
+import { explain } from "./explain.js";
 
 const MACROS = { "@hourly": "0 * * * *", "@daily": "0 0 * * *", "@midnight": "0 0 * * *", "@weekly": "0 0 * * 0", "@monthly": "0 0 1 * *", "@yearly": "0 0 1 1 *", "@annually": "0 0 1 1 *" };
 const SYSD_DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -38,7 +39,9 @@ function dayRules(c) {
 }
 
 function systemd(c, r) {
-  const dow = r.dow.length === 7 ? "" : render(r.dow, 0, 6, { sep: "..", label: d => SYSD_DOW[d], steps: false }) + " ";
+  // systemd weeks run Mon..Sun and it rejects ranges that wrap (Sun..Tue), so render in Monday-first order.
+  const monFirst = r.dow.map(d => (d + 6) % 7).sort((a, b) => a - b);
+  const dow = r.dow.length === 7 ? "" : render(monFirst, 0, 6, { sep: "..", label: i => SYSD_DOW[(i + 1) % 7], steps: false }) + " ";
   const p = (vals, lo, hi) => render(vals, lo, hi, { sep: "..", label: pad });
   return `${dow}*-${p(sorted(c.mon.set), 1, 12)}-${p(r.dom, 1, 31)} ${p(sorted(c.hour.set), 0, 23)}:${p(sorted(c.min.set), 0, 59)}:00`;
 }
@@ -64,6 +67,8 @@ export function convert(expr) {
   const aws = rules.map(r => awsFields(c, r));
   const out = {
     expression: raw,
+    description: explain(raw).description,
+    warnings: explain(raw).warnings,
     crontab: norm,
     systemd: { OnCalendar: rules.map(r => systemd(c, r)) },
     eventbridge: aws.every(Boolean) ? aws.map(f => `cron(${f.join(" ")} *)`) : null,
@@ -74,7 +79,7 @@ export function convert(expr) {
     notes,
   };
   if (!out.eventbridge) notes.push("EventBridge/Quartz can't combine a day-of-month step with a weekday; use the weekday rule and check the date in the job.");
-  if (!c.dow.star && /\d/.test(norm.split(" ")[4])) notes.push("Cloudflare Workers number weekdays 1-7 starting at Sunday (not 0-6), so the Cloudflare version uses day names.");
+  if (c.dow.set.size < 7 && /\d/.test(norm.split(" ")[4])) notes.push("Cloudflare Workers number weekdays 1-7 starting at Sunday (not 0-6), so the Cloudflare version uses day names.");
   if (split) notes.push("Spring's @Scheduled cron requires every field to match (AND), so use two @Scheduled annotations, one per day rule.");
   out.systemd.timer = `[Timer]\n${out.systemd.OnCalendar.map(s => `OnCalendar=${s}`).join("\n")}\nPersistent=true`;
   return out;

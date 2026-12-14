@@ -81,8 +81,12 @@ export function explain(expr) {
   }
   for (const [i, name, hi] of [[0, "minute", 60], [1, "hour", 24]]) {
     const m = f[i].match(/^\*\/(\d+)$/);
-    if (m && hi % +m[1] !== 0) warnings.push(`*/${m[1]} in the ${name} field restarts at 0 every ${name === "minute" ? "hour" : "day"}, so the gap around the wrap is shorter than ${m[1]} (${hi % +m[1]} ${name}s).`);
+    if (m && +m[1] < hi && hi % +m[1] !== 0) warnings.push(`*/${m[1]} in the ${name} field restarts at 0 every ${name === "minute" ? "hour" : "day"}, so the gap around the wrap is shorter than ${m[1]} (${hi % +m[1]} ${name}s).`);
   }
+  ["minute", "hour", "day-of-month", "month", "day-of-week"].forEach((name, i) => {
+    const span = [59, 23, 30, 11, 6][i];
+    for (const m of f[i].matchAll(/\/(\d+)/g)) if (+m[1] > span) warnings.push(`Step /${m[1]} in the ${name} field is larger than the field's range, so it only matches the start value once per cycle. Cron can't express "every ${m[1]} ${name.replace("day-of-", "")}s" across that boundary.`);
+  });
   if (/(^|[,\-\s])7($|[,\-])/.test(f[4])) warnings.push("Day-of-week 7 means Sunday (same as 0).");
   if (c.min.set.size === 60 && c.hour.set.size < 24 && f[0] === "*") warnings.push(`Minute is "*", so this runs every minute during the listed hours, ${c.hour.set.size * 60} times a day. If you meant once, set the minute (e.g. "0 ${f.slice(1).join(" ")}").`);
   const day = dayPart(c);

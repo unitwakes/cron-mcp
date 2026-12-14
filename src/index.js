@@ -22,7 +22,7 @@ const TOOLS = [
   {
     name: "next_runs",
     title: "Next runs of a cron schedule",
-    description: "List the next N times a cron expression fires, as UTC and as local time in an IANA time zone, computed exactly around daylight-saving changes (flags local times that are skipped or happen twice). Use this instead of working out cron times by hand.",
+    description: "List the next N times a cron expression fires, as UTC and as local time in an IANA time zone, computed exactly around daylight-saving changes (a local time that DST skips is left out of runs and explained in dst_notes, since Vixie cron/cronie run it right after the jump but systemd skips it; times that happen twice are listed once and flagged). Use this instead of working out cron times by hand.",
     inputSchema: {
       type: "object",
       properties: {
@@ -38,7 +38,7 @@ const TOOLS = [
   {
     name: "convert_cron",
     title: "Convert cron to systemd / EventBridge / Quartz / Spring / Cloudflare",
-    description: "Translate a standard 5-field cron expression into the equivalent schedule for systemd timers (OnCalendar= lines, verified against systemd-analyze), AWS EventBridge cron(), Quartz, Spring @Scheduled and Cloudflare Workers cron triggers. Handles the traps: cron ORs day-of-month with day-of-week (systemd ANDs them, EventBridge/Quartz forbid both, so you get two schedules), EventBridge/Quartz need '?' in one day field, and Cloudflare numbers weekdays 1-7 from Sunday. Returns null for a target that can't express the schedule, with notes.",
+    description: "Translate a standard 5-field cron expression into the equivalent schedule for systemd timers (OnCalendar= lines; the test suite checks them against systemd-analyze), AWS EventBridge cron(), Quartz, Spring @Scheduled and Cloudflare Workers cron triggers. Handles the traps: cron ORs day-of-month with day-of-week (systemd ANDs them, EventBridge/Quartz forbid both, so you get two schedules), EventBridge/Quartz need '?' in one day field, and Cloudflare numbers weekdays 1-7 from Sunday. Returns null for a target that can't express the schedule, with notes.",
     inputSchema: { type: "object", properties: { expression: { type: "string", description: "5-field cron expression or @macro, e.g. '0 9 * * 1-5'." } }, required: ["expression"] },
     annotations: { readOnlyHint: true, openWorldHint: false, idempotentHint: true },
   },
@@ -51,6 +51,7 @@ const toolError = msg => ({ content: [{ type: "text", text: msg }], isError: tru
 
 function callTool(name, a) {
   try {
+    if (typeof a.expression !== "string") return toolError(`Missing "expression" (a string like "0 9 * * 1-5"). Got arguments: ${Object.keys(a).join(", ") || "none"}.`);
     if (name === "explain_cron") return result(explain(a.expression));
     if (name === "convert_cron") return result(convert(a.expression));
     if (name === "next_runs") {
