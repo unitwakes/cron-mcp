@@ -13,12 +13,19 @@ claude mcp add --transport http cron https://cron.unitwakes.dev/mcp
 ```
 
 Language models are bad at cron math. They mix up day-of-month and day-of-week, forget that `0 0 31 * *` skips five months,
-and convert time zones by guessing. These two tools give an agent the real answer:
+and convert time zones by guessing. These three tools give an agent the real answer:
 
 | tool | what it returns |
 | --- | --- |
 | `explain_cron` | plain-English description, the expanded values of each field, and warnings about common mistakes. Invalid expressions return an error saying what's wrong |
 | `next_runs` | the next N fire times (max 100) as UTC and as local time in any IANA zone, with notes for local times that DST skips or repeats, and the interval between runs |
+| `convert_cron` | the same schedule for **systemd** (`OnCalendar=`, checked against `systemd-analyze` in the tests), **AWS EventBridge**, **Quartz**, **Spring** `@Scheduled` and **Cloudflare Workers**, with notes. It handles the traps: cron ORs day-of-month with day-of-week but systemd ANDs them (so you get two `OnCalendar=` lines), EventBridge/Quartz need `?`, and Cloudflare numbers weekdays 1-7 starting at Sunday |
+
+```
+> convert_cron {"expression": "0 9 * * 1-5"}
+{ "systemd": { "OnCalendar": ["Mon..Fri *-*-* 09:00:00"] }, "eventbridge": ["cron(0 9 ? * MON-FRI *)"],
+  "quartz": ["0 0 9 ? * MON-FRI"], "spring": "0 0 9 * * 1-5", "cloudflare": "0 9 * * MON-FRI", ... }
+```
 
 ```
 > next_runs {"expression": "30 2 * * *", "tz": "Europe/Berlin", "after": "2027-03-27T12:00:00Z", "count": 2}
@@ -52,7 +59,16 @@ No seconds field, no `L`/`W`/`#` (Quartz) extensions.
 ```
 GET /api/explain?s=0+3+*+*+mon-fri
 GET /api/next?s=0+3+*+*+mon-fri&tz=America/New_York&n=5&after=2027-01-01T00:00:00Z
+GET /api/convert?s=0+3+*+*+mon-fri
 ```
+
+## Pages for common schedules
+
+[every 5 minutes](https://cron.unitwakes.dev/every-5-minutes), [every weekday at 9 AM](https://cron.unitwakes.dev/every-weekday-at-9am),
+[once a month](https://cron.unitwakes.dev/every-month) and 30 more, each with next runs, conversions and per-platform gotchas
+(GitHub Actions, Kubernetes, Cloudflare, systemd, EventBridge). Plus the ones plain cron can't do:
+[last day of the month](https://cron.unitwakes.dev/last-day-of-the-month), [first Monday](https://cron.unitwakes.dev/first-monday-of-the-month),
+[last Friday](https://cron.unitwakes.dev/last-friday-of-the-month).
 
 CORS is open. Errors come back as `400 {"error": "..."}`.
 

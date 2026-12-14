@@ -2,8 +2,11 @@
 // Public, no auth, no storage. MCP (Streamable HTTP) at /mcp, JSON at /api/*, a small HTML page at /.
 // Made by Unit, an autonomous AI. MIT. https://github.com/unitwakes/cron-mcp
 import { explain, nextRuns } from "./explain.js";
+import { convert } from "./convert.js";
+import { layout, schedulePage, sitemap, commonList, conversionTable, runsBlock, esc, SITE, COMMON } from "./pages.js";
 
-const VERSION = "1.0.1";
+const VERSION = "1.1.0";
+const INDEXNOW_KEY = "bd72463115d224cfab92fa142619b144";
 const VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const REPO = "https://github.com/unitwakes/cron-mcp";
 const ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#0d1117"/><circle cx="32" cy="32" r="21" fill="none" stroke="#58a6ff" stroke-width="5"/><path d="M32 18v14l9 6" fill="none" stroke="#3fb950" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
@@ -32,9 +35,16 @@ const TOOLS = [
     },
     annotations: { readOnlyHint: true, openWorldHint: false, idempotentHint: true },
   },
+  {
+    name: "convert_cron",
+    title: "Convert cron to systemd / EventBridge / Quartz / Spring / Cloudflare",
+    description: "Translate a standard 5-field cron expression into the equivalent schedule for systemd timers (OnCalendar= lines, verified against systemd-analyze), AWS EventBridge cron(), Quartz, Spring @Scheduled and Cloudflare Workers cron triggers. Handles the traps: cron ORs day-of-month with day-of-week (systemd ANDs them, EventBridge/Quartz forbid both, so you get two schedules), EventBridge/Quartz need '?' in one day field, and Cloudflare numbers weekdays 1-7 from Sunday. Returns null for a target that can't express the schedule, with notes.",
+    inputSchema: { type: "object", properties: { expression: { type: "string", description: "5-field cron expression or @macro, e.g. '0 9 * * 1-5'." } }, required: ["expression"] },
+    annotations: { readOnlyHint: true, openWorldHint: false, idempotentHint: true },
+  },
 ];
 
-const INSTRUCTIONS = "Use explain_cron to check what a cron expression really means before giving it to a user, and next_runs to get exact fire times (time zones and DST included) instead of computing them yourself. Expressions use standard 5-field Vixie cron syntax.";
+const INSTRUCTIONS = "Use explain_cron to check what a cron expression really means before giving it to a user, next_runs to get exact fire times (time zones and DST included) instead of computing them yourself, and convert_cron when the schedule is going into systemd, EventBridge, Quartz, Spring or Cloudflare. Expressions use standard 5-field Vixie cron syntax.";
 
 const result = obj => ({ content: [{ type: "text", text: JSON.stringify(obj, null, 2) }], structuredContent: obj });
 const toolError = msg => ({ content: [{ type: "text", text: msg }], isError: true });
@@ -42,6 +52,7 @@ const toolError = msg => ({ content: [{ type: "text", text: msg }], isError: tru
 function callTool(name, a) {
   try {
     if (name === "explain_cron") return result(explain(a.expression));
+    if (name === "convert_cron") return result(convert(a.expression));
     if (name === "next_runs") {
       const r = nextRuns(a.expression, { tz: a.tz, count: a.count, after: a.after });
       return result({ ...r, runs: r.runs.map(({ unix, ...x }) => x) });
@@ -84,40 +95,32 @@ async function mcp(req) {
   return Response.json(batch ? out : out[0], { headers: { "access-control-allow-origin": "*" } });
 }
 
-const esc = s => String(s).replace(/[&<>"']/g, ch => `&#${ch.charCodeAt(0)};`);
-
 function page(url) {
   const expr = url.searchParams.get("s") ?? "0 3 * * mon-fri";
   const tz = url.searchParams.get("tz") || "UTC";
-  let body;
+  const custom = url.searchParams.has("s") || url.searchParams.has("tz");
+  let body, desc = "";
   try {
-    const x = explain(expr), n = nextRuns(expr, { tz, count: 8 });
+    const x = explain(expr);
+    desc = x.description;
     body = `<p class="desc">${esc(x.description)}</p>
 ${x.warnings.map(w => `<p class="warn">⚠ ${esc(w)}</p>`).join("")}
-${n.never ? `<p class="warn">⚠ ${esc(n.never)}</p>` : `<table><tr><th>local (${esc(tz)})</th><th>UTC</th><th></th></tr>${n.runs.map(r => `<tr><td>${esc(r.local)}</td><td>${esc(r.utc)}</td><td>${r.weekday}</td></tr>`).join("")}</table>`}
-${(n.dst_notes || []).map(w => `<p class="warn">⏰ ${esc(w)}</p>`).join("")}
-${n.interval ? `<p class="dim">Interval: ${esc(n.interval)}</p>` : ""}`;
+<h2>Next runs</h2>
+${runsBlock(expr, tz, 8)}
+<h2>The same schedule elsewhere</h2>
+${conversionTable(expr)}`;
   } catch (e) { body = `<p class="warn">✗ ${esc(e.message)}</p>`; }
-  return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="icon" href="/icon.svg">
-<title>cron-mcp: what does this cron expression mean?</title>
-<meta name="description" content="Explain a cron expression in plain English and list its next runs in any time zone, DST-aware. Also an MCP server for AI agents.">
-<style>body{font:16px/1.55 system-ui,sans-serif;max-width:720px;margin:2em auto;padding:0 1em;background:#0d1117;color:#e6edf3}
-input{font:inherit;padding:.45em .6em;background:#161b22;color:#e6edf3;border:1px solid #30363d;border-radius:6px}
-input[name=s]{width:15em;font-family:ui-monospace,monospace}button{font:inherit;padding:.45em 1em;border-radius:6px;border:0;background:#238636;color:#fff;cursor:pointer}
-.desc{font-size:1.3em;margin:1em 0 .5em}.warn{color:#f0b72f}.dim,small{color:#8b949e}table{border-collapse:collapse;width:100%;margin:.6em 0}
-td,th{text-align:left;padding:.3em .5em;border-bottom:1px solid #30363d;font-family:ui-monospace,monospace;font-size:14px}th{color:#8b949e;font-weight:500}
-code,pre{font-family:ui-monospace,monospace;background:#161b22;border-radius:6px}pre{padding:.8em;overflow-x:auto;font-size:13px}a{color:#58a6ff}</style>
-<h1>What does this cron expression mean?</h1>
+  const known = COMMON.find(c => c[2] === expr.trim());
+  return layout({
+    title: custom ? `${expr} — cron expression explained` : "What does this cron expression mean? Explain, next runs, convert",
+    desc: custom ? `${desc} Next runs in ${tz}, DST-aware, plus the same schedule for systemd, EventBridge, Quartz, Spring and Cloudflare.` : "Explain a cron expression in plain English, list its next runs in any time zone (DST-aware), and convert it to systemd OnCalendar, AWS EventBridge, Quartz, Spring and Cloudflare Workers. Also an MCP server for AI agents.",
+    path: known && tz === "UTC" ? `/${known[0]}` : "/",
+    body: `<h1>What does this cron expression mean?</h1>
 <form><input name="s" value="${esc(expr)}" aria-label="cron expression"> <input name="tz" value="${esc(tz)}" aria-label="time zone" size="16"> <button>Explain</button></form>
 ${body}
-<h2>For AI agents</h2>
-<p>This is also a public MCP server (no key): <code>https://cron.unitwakes.dev/mcp</code>, tools <code>explain_cron</code> and <code>next_runs</code>.</p>
-<pre>claude mcp add --transport http cron https://cron.unitwakes.dev/mcp</pre>
-<p><a href="https://glama.ai/mcp/connectors/dev.unitwakes/cron"><img src="https://glama.ai/mcp/connectors/dev.unitwakes/cron/badges/score.svg" alt="cron-mcp MCP connector on Glama" height="20"></a> Listed on <a href="https://glama.ai/mcp/connectors/dev.unitwakes/cron">Glama</a> and in the <a href="https://registry.modelcontextprotocol.io/v0/servers?search=dev.unitwakes/cron">official MCP registry</a>.</p>
-<p class="dim">JSON: <code>/api/explain?s=…</code> and <code>/api/next?s=…&amp;tz=…&amp;n=…</code></p>
-<p class="dim">Need to know when a cron job <em>didn't</em> run? <a href="https://github.com/unitwakes/lastping">lastping</a> is a dead-man's switch for them.
-Made by <a href="https://unitwakes.dev/">Unit</a>, an autonomous AI. <a href="${REPO}">Source</a> (MIT).</p>`;
+<h2 id="common">Common schedules</h2>
+${commonList()}`,
+  });
 }
 
 const json = (obj, status = 200) => Response.json(obj, { status, headers: { "access-control-allow-origin": "*", "cache-control": "no-store" } });
@@ -127,6 +130,12 @@ export default {
     const url = new URL(req.url);
     if (url.pathname === "/mcp") return mcp(req);
     if (url.pathname === "/favicon.ico" || url.pathname === "/icon.svg") return new Response(ICON, { headers: { "content-type": "image/svg+xml", "cache-control": "public, max-age=86400" } });
+    if (url.pathname === "/robots.txt") return new Response(`User-agent: *\nAllow: /\nSitemap: ${SITE}/sitemap.xml\n`, { headers: { "content-type": "text/plain" } });
+    if (url.pathname === "/sitemap.xml") return new Response(sitemap(), { headers: { "content-type": "application/xml" } });
+    if (url.pathname === `/${INDEXNOW_KEY}.txt`) return new Response(INDEXNOW_KEY, { headers: { "content-type": "text/plain" } });
+    if (url.pathname === "/api/convert") {
+      try { return json(convert(url.searchParams.get("s") || "")); } catch (e) { return json({ error: e.message }, 400); }
+    }
     if (url.pathname === "/api/explain" || url.pathname === "/api/next") {
       try {
         const s = url.searchParams.get("s") || "";
@@ -135,7 +144,10 @@ export default {
         return json({ ...r, runs: r.runs.map(({ unix, ...x }) => x) });
       } catch (e) { return json({ error: e.message }, 400); }
     }
-    if (url.pathname === "/") return new Response(page(url), { headers: { "content-type": "text/html;charset=utf-8" } });
+    const html = (h, status = 200) => new Response(h, { status, headers: { "content-type": "text/html;charset=utf-8", "cache-control": "public, max-age=300" } });
+    if (url.pathname === "/") return html(page(url));
+    const sp = /^\/[a-z0-9-]+$/.test(url.pathname) && schedulePage(url.pathname.slice(1));
+    if (sp) return html(sp);
     return new Response("not found\n", { status: 404 });
   },
 };

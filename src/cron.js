@@ -42,9 +42,8 @@ export function parseCron(expr) {
 
 function dayMatches(c, d) {
   const domOk = c.dom.set.has(d.getUTCDate()), dowOk = c.dow.set.has(d.getUTCDay());
-  if (c.dom.star && c.dow.star) return true;
-  if (c.dom.star) return dowOk;
-  if (c.dow.star) return domOk;
+  // Vixie cron: if either field starts with "*" (incl. "*/2"), both must match; otherwise either.
+  if (c.dom.star || c.dow.star) return domOk && dowOk;
   return domOk || dowOk;
 }
 
