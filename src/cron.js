@@ -12,6 +12,7 @@ const MACROS = { "@hourly": "0 * * * *", "@daily": "0 0 * * *", "@midnight": "0 
 function num(s, i) {
   const n = NAMES[i] ? NAMES[i].indexOf(s.toLowerCase()) : -1;
   if (n >= 0) return i === 3 ? n + 1 : n;
+  if (s === "") throw new Error(`empty value in field ${["minute", "hour", "day-of-month", "month", "day-of-week"][i]} (negative numbers, stray commas and dangling dashes aren't allowed)`);
   if (!/^\d+$/.test(s)) throw new Error(`bad value "${s}"`);
   return parseInt(s, 10);
 }
