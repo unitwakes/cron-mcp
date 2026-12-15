@@ -18,10 +18,10 @@ const iso = t => new Date(t * 1000).toISOString().replace(".000", "");
 function periods(tz, from) {
   const end = from + 366 * 86400, out = [];
   let cur = tzOffset(tz, from), start = from;
-  for (let t = from; t < end; t += 3 * 3600) {
-    const o = tzOffset(tz, t + 3 * 3600);
+  for (let t = from; t < end; t += 86400) {
+    const o = tzOffset(tz, t + 86400);
     if (o === cur) continue;
-    let lo = t, hi = t + 3 * 3600; // offset(lo) = cur, offset(hi) = o
+    let lo = t, hi = t + 86400; // offset(lo) = cur, offset(hi) = o
     while (hi - lo > 60) { const mid = lo + Math.floor((hi - lo) / 120) * 60; if (tzOffset(tz, mid) === cur) lo = mid; else hi = mid; }
     out.push({ offset: cur, from: start, until: hi });
     cur = o; start = hi;

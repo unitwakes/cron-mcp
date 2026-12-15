@@ -136,6 +136,7 @@ ${conversionTable(expr)}`;
     body: `<h1>What does this cron expression mean?</h1>
 <form><input name="s" value="${esc(expr)}" aria-label="cron expression"> <input name="tz" value="${esc(tz)}" aria-label="time zone" size="16"> <button>Explain</button></form>
 ${body}
+<p>Scheduler only speaks UTC (Cloudflare, Vercel, EventBridge rules)? <a href="/utc?s=${encodeURIComponent(expr)}&amp;tz=${encodeURIComponent(tz === "UTC" ? "America/New_York" : tz)}">Convert this schedule from local time to UTC</a>, DST included.</p>
 <h2 id="common">Common schedules</h2>
 ${commonList()}`,
   });

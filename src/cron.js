@@ -69,8 +69,10 @@ export function nextCron(c, t) {
 }
 
 // Offset of time zone `tz` from UTC at unix time t, in seconds (e.g. America/New_York in winter → -18000).
+const FMT = new Map();
 export function tzOffset(tz, t) {
-  const f = new Intl.DateTimeFormat("en-US", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  let f = FMT.get(tz);
+  if (!f) FMT.set(tz, f = new Intl.DateTimeFormat("en-US", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }));
   const p = Object.fromEntries(f.formatToParts(new Date(t * 1000)).map(x => [x.type, x.value]));
   return (Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second) - t * 1000) / 1000;
 }

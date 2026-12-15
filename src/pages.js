@@ -212,7 +212,10 @@ ${x.notes.map(n => `<p class="dim">${esc(n)}</p>`).join("")}
 const ZONES = ["America/New_York", "America/Chicago", "America/Los_Angeles", "Europe/London", "Europe/Berlin", "Asia/Kolkata", "Asia/Tokyo", "Australia/Sydney"];
 function zoneTable(expr) {
   return `<table class="mono"><tr><th>9 AM weekdays in…</th><th>UTC cron (winter / summer)</th></tr>${ZONES.map(z => {
-    const x = toUtc(expr, z), lines = [...new Set(x.periods.map(p => (p.utc_cron || ["?"]).join(" + ")))];
+    const x = toUtc(expr, z);
+    const offMin = o => (o[0] === "-" ? -1 : 1) * (+o.slice(1, 3) * 60 + +o.slice(4, 6));
+    // Standard time (smaller offset) first = winter, in each zone's own sense.
+    const lines = [...new Set([...x.periods].sort((a, b) => offMin(a.utc_offset) - offMin(b.utc_offset)).map(p => (p.utc_cron || ["?"]).join(" + ")))];
     return `<tr><td><a href="/utc?s=${encodeURIComponent(expr)}&amp;tz=${encodeURIComponent(z)}">${esc(z)}</a></td><td>${lines.map(l => `<code>${esc(l)}</code>`).join(" / ")}</td></tr>`;
   }).join("")}</table><p class="dim">"Winter / summer" in each zone's own sense: Sydney's summer is December. Zones without DST have one line.</p>`;
 }
@@ -293,10 +296,19 @@ if (hour !== "09") return new Response("skipped: other DST half");</pre>
   },
 };
 
+const MEMO = new Map();
 export function utcPage(url) {
   if (!(url.pathname in UTC_PAGES)) return null;
   const pg = UTC_PAGES[url.pathname];
-  if (pg) return layout({ title: pg.title, desc: pg.desc, path: url.pathname, body: pg.body() + `<h2>Common schedules</h2>${commonList()}` });
+  if (pg) {
+    // Same content all day: build once per isolate per UTC day (Workers free plan = 10 ms CPU per request).
+    const key = url.pathname + new Date().toISOString().slice(0, 10);
+    if (MEMO.has(key)) return MEMO.get(key);
+    if (MEMO.size > 20) MEMO.clear();
+    const out = layout({ title: pg.title, desc: pg.desc, path: url.pathname, body: pg.body() + `<h2>Common schedules</h2>${commonList()}` });
+    MEMO.set(key, out);
+    return out;
+  }
   const expr = url.searchParams.get("s") ?? "0 9 * * 1-5", tz = url.searchParams.get("tz") || "America/New_York";
   return layout({
     title: url.searchParams.has("s") ? `${expr} in ${tz} → UTC cron` : "Convert a cron schedule from local time to UTC (DST-aware)",
