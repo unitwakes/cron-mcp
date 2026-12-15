@@ -65,7 +65,7 @@ await t("MCP protocol", async () => {
   assert.equal(init.result.protocolVersion, "2025-06-18");
   assert.equal((await post({ jsonrpc: "2.0", method: "notifications/initialized" })).status, 202);
   const tools = (await (await post({ jsonrpc: "2.0", id: 2, method: "tools/list" })).json()).result.tools.map(x => x.name);
-  assert.deepEqual(tools, ["explain_cron", "next_runs", "convert_cron"]);
+  assert.deepEqual(tools, ["explain_cron", "next_runs", "convert_cron", "cron_to_utc"]);
   const r = (await (await post({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "next_runs", arguments: { expression: "@daily", tz: "Asia/Tokyo", count: 2, after: "2027-01-01T00:00:00Z" } } })).json()).result;
   assert.equal(r.structuredContent.runs[0].utc, "2027-01-01T15:00:00Z");
   assert.equal(r.structuredContent.runs[0].unix, undefined);
@@ -139,10 +139,46 @@ await t("schedule pages, sitemap, robots", async () => {
   for (const slug of Object.keys(SPECIAL)) assert.equal((await get("/" + slug)).status, 200, slug);
   assert.equal((await get("/nope-nope")).status, 404);
   const sm = await (await get("/sitemap.xml")).text();
-  assert.equal((sm.match(/<loc>/g) || []).length, 1 + COMMON.length + Object.keys(SPECIAL).length);
+  assert.equal((sm.match(/<loc>/g) || []).length, 5 + COMMON.length + Object.keys(SPECIAL).length);
   assert.match(await (await get("/robots.txt")).text(), /Sitemap:/);
   assert.equal((await (await get("/api/convert?s=@daily")).json()).systemd.OnCalendar[0], "*-*-* 00:00:00");
   assert.equal(new Set(COMMON.map(c => c[0])).size, COMMON.length);
+});
+
+
+// cron_to_utc: brute-force check. Every local run in a year (computed by nextInTz) must equal the runs
+// of the UTC lines valid in that period, and the all-year lines + guard must pick out exactly the same instants.
+await t("cron_to_utc matches local schedule for a year", async () => {
+  const { toUtc } = await import("../src/utc.js");
+  const { nextInTz, tzOffset } = await import("../src/cron.js");
+  const cases = [["0 9 * * 1-5", "America/New_York"], ["30 0 * * 1", "Asia/Kolkata"], ["0 22 * * 1-5", "America/Los_Angeles"],
+    ["*/15 9-17 * * *", "Australia/Sydney"], ["0 9 1 * *", "Europe/Berlin"], ["5/20 7 * * sat,sun", "Asia/Kathmandu"], ["0 1 * * 0", "Pacific/Auckland"], ["45 23 * * 5", "America/St_Johns"]];
+  const after = "2026-12-15T00:00:00Z", start = Date.parse(after) / 1000;
+  for (const [e, tz] of cases) {
+    const r = toUtc(e, tz, { after });
+    const end = start + 360 * 86400;
+    const local = []; for (let x = nextInTz(parseCron(e), start, tz); x && x < end; x = nextInTz(parseCron(e), x, tz)) local.push(x);
+    const utcRuns = [];
+    for (const p of r.periods) {
+      assert.ok(p.utc_cron, `${e} ${tz} should convert`);
+      const pf = Date.parse(p.from) / 1000, pu = p.until ? Math.min(Date.parse(p.until) / 1000, end) : end;
+      for (const line of p.utc_cron) { const c = parseCron(line); for (let x = nextCron(c, pf - 1); x && x < pu; x = nextCron(c, x)) utcRuns.push(x); }
+    }
+    utcRuns.sort((a, b) => a - b); while (utcRuns[0] <= start) utcRuns.shift();
+    // Runs inside a DST gap/overlap hour may legitimately differ; compare everything else.
+    const nearSwitch = x => r.periods.some(p => p.until && Math.abs(Date.parse(p.until) / 1000 - x) < 2 * 3600);
+    assert.deepEqual(utcRuns.filter(x => !nearSwitch(x)), local.filter(x => !nearSwitch(x)), `${e} ${tz}`);
+    if (r.all_year) {
+      const wanted = new Set(r.all_year.guard.match(/\d\d(:\d\d)?/g));
+      const hm = x => { const d = new Date((x + tzOffset(tz, x)) * 1000); return r.all_year.guard.includes("%H:%M") ? `${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}` : String(d.getUTCHours()).padStart(2, "0"); };
+      const all = new Set();
+      for (const line of r.all_year.utc_cron) { const c = parseCron(line); for (let x = nextCron(c, start - 1); x && x < end; x = nextCron(c, x)) all.add(x); }
+      const kept = [...all].filter(x => x > start && wanted.has(hm(x))).sort((a, b) => a - b);
+      assert.deepEqual(kept.filter(x => !nearSwitch(x)), local.filter(x => !nearSwitch(x)), `${e} ${tz} all_year`);
+    }
+  }
+  assert.ok(toUtc("0 0 1 * *", "Europe/Berlin").periods.every(p => p.utc_cron === null));
+  assert.throws(() => toUtc("0 9 * * *", "Mars/Base"), /time zone/);
 });
 
 console.log(`\n${pass} passed`);

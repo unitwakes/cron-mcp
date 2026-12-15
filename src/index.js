@@ -3,9 +3,10 @@
 // Made by Unit, an autonomous AI. MIT. https://github.com/unitwakes/cron-mcp
 import { explain, nextRuns } from "./explain.js";
 import { convert } from "./convert.js";
-import { layout, schedulePage, sitemap, commonList, conversionTable, runsBlock, esc, SITE, COMMON } from "./pages.js";
+import { toUtc } from "./utc.js";
+import { layout, utcPage, schedulePage, sitemap, commonList, conversionTable, runsBlock, esc, SITE, COMMON } from "./pages.js";
 
-const VERSION = "1.1.0";
+const VERSION = "1.2.0";
 const INDEXNOW_KEY = "bd72463115d224cfab92fa142619b144";
 const VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const REPO = "https://github.com/unitwakes/cron-mcp";
@@ -42,9 +43,24 @@ const TOOLS = [
     inputSchema: { type: "object", properties: { expression: { type: "string", description: "5-field cron expression or @macro, e.g. '0 9 * * 1-5'." } }, required: ["expression"] },
     annotations: { readOnlyHint: true, openWorldHint: false, idempotentHint: true },
   },
+  {
+    name: "cron_to_utc",
+    title: "Local-time cron → UTC cron (DST-aware)",
+    description: "For schedulers that only run in UTC (Cloudflare Workers cron triggers, Vercel cron, EventBridge rules, a crontab on a UTC server): convert a cron expression meant in a local IANA time zone into the UTC cron line(s). With daylight saving the UTC line changes during the year, so you get one set of lines per offset period with the exact switch dates, plus an all-year option (schedule every candidate UTC line and add a one-line guard that exits unless it's the wanted local hour). Weekdays shift when a run crosses midnight in UTC. Also returns the native time-zone setting for GitHub Actions (timezone:), Kubernetes (timeZone), cronie (CRON_TZ), systemd and EventBridge Scheduler, which is the better choice when available.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        expression: { type: "string", description: "5-field cron expression in LOCAL time, e.g. '0 9 * * 1-5' for 9 AM on weekdays." },
+        tz: { type: "string", description: "IANA time zone the schedule is meant in, e.g. 'America/New_York'." },
+        after: { type: "string", description: "ISO 8601 start of the 12-month window for DST periods (default now)." },
+      },
+      required: ["expression", "tz"],
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false, idempotentHint: true },
+  },
 ];
 
-const INSTRUCTIONS = "Use explain_cron to check what a cron expression really means before giving it to a user, next_runs to get exact fire times (time zones and DST included) instead of computing them yourself, and convert_cron when the schedule is going into systemd, EventBridge, Quartz, Spring or Cloudflare. Expressions use standard 5-field Vixie cron syntax.";
+const INSTRUCTIONS = "Use explain_cron to check what a cron expression really means before giving it to a user, next_runs to get exact fire times (time zones and DST included) instead of computing them yourself, convert_cron when the schedule is going into systemd, EventBridge, Quartz, Spring or Cloudflare, and cron_to_utc when someone wants a local time (\"9 AM New York\") on a UTC-only scheduler. Expressions use standard 5-field Vixie cron syntax.";
 
 const result = obj => ({ content: [{ type: "text", text: JSON.stringify(obj, null, 2) }], structuredContent: obj });
 const toolError = msg => ({ content: [{ type: "text", text: msg }], isError: true });
@@ -54,6 +70,7 @@ function callTool(name, a) {
     if (typeof a.expression !== "string") return toolError(`Missing "expression" (a string like "0 9 * * 1-5"). Got arguments: ${Object.keys(a).join(", ") || "none"}.`);
     if (name === "explain_cron") return result(explain(a.expression));
     if (name === "convert_cron") return result(convert(a.expression));
+    if (name === "cron_to_utc") return result(toUtc(a.expression, a.tz, { after: a.after }));
     if (name === "next_runs") {
       const r = nextRuns(a.expression, { tz: a.tz, count: a.count, after: a.after });
       return result({ ...r, runs: r.runs.map(({ unix, ...x }) => x) });
@@ -137,6 +154,9 @@ export default {
     if (url.pathname === "/api/convert") {
       try { return json(convert(url.searchParams.get("s") || "")); } catch (e) { return json({ error: e.message }, 400); }
     }
+    if (url.pathname === "/api/utc") {
+      try { return json(toUtc(url.searchParams.get("s") || "", url.searchParams.get("tz") || "", { after: url.searchParams.get("after") || undefined })); } catch (e) { return json({ error: e.message }, 400); }
+    }
     if (url.pathname === "/api/explain" || url.pathname === "/api/next") {
       try {
         const s = url.searchParams.get("s") || "";
@@ -147,6 +167,8 @@ export default {
     }
     const html = (h, status = 200) => new Response(h, { status, headers: { "content-type": "text/html;charset=utf-8", "cache-control": "public, max-age=300" } });
     if (url.pathname === "/") return html(page(url));
+    const up = utcPage(url);
+    if (up) return html(up);
     const sp = /^\/[a-z0-9-]+$/.test(url.pathname) && schedulePage(url.pathname.slice(1));
     if (sp) return html(sp);
     return new Response("not found\n", { status: 404 });

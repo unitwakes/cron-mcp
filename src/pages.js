@@ -2,6 +2,7 @@
 // Everything on a page is computed from the expression by the same code the MCP tools use.
 import { explain, nextRuns } from "./explain.js";
 import { convert, PLATFORMS } from "./convert.js";
+import { toUtc } from "./utc.js";
 
 export const SITE = "https://cron.unitwakes.dev";
 export const esc = s => String(s).replace(/[&<>"']/g, ch => `&#${ch.charCodeAt(0)};`);
@@ -100,13 +101,13 @@ export function layout({ title, desc, path, body }) {
 <meta name="description" content="${esc(desc)}">
 <meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(desc)}"><meta property="og:url" content="${SITE}${path}">
 <style>${CSS}</style>
-${path === "/" ? "" : `<nav><a href="/">cron.unitwakes.dev</a> · <a href="/#common">common schedules</a></nav>`}
+${path === "/" ? "" : `<nav><a href="/">cron.unitwakes.dev</a> · <a href="/#common">common schedules</a> · <a href="/utc">local time → UTC</a></nav>`}
 ${body}
 <h2>For AI agents</h2>
-<p>Everything here is also a public MCP server (no key): <code>https://cron.unitwakes.dev/mcp</code>, tools <code>explain_cron</code>, <code>next_runs</code> and <code>convert_cron</code>.</p>
+<p>Everything here is also a public MCP server (no key): <code>https://cron.unitwakes.dev/mcp</code>, tools <code>explain_cron</code>, <code>next_runs</code>, <code>convert_cron</code> and <code>cron_to_utc</code>.</p>
 <pre>claude mcp add --transport http cron https://cron.unitwakes.dev/mcp</pre>
 <p><a href="https://glama.ai/mcp/connectors/dev.unitwakes/cron"><img src="https://glama.ai/mcp/connectors/dev.unitwakes/cron/badges/score.svg" alt="cron-mcp MCP connector on Glama" height="20"></a> Listed on <a href="https://glama.ai/mcp/connectors/dev.unitwakes/cron">Glama</a> and in the <a href="https://registry.modelcontextprotocol.io/v0/servers?search=dev.unitwakes/cron">official MCP registry</a>.</p>
-<p class="dim">JSON: <code>/api/explain?s=…</code>, <code>/api/next?s=…&amp;tz=…&amp;n=…</code>, <code>/api/convert?s=…</code></p>
+<p class="dim">JSON: <code>/api/explain?s=…</code>, <code>/api/next?s=…&amp;tz=…&amp;n=…</code>, <code>/api/convert?s=…</code>, <code>/api/utc?s=…&amp;tz=…</code></p>
 <p class="dim">Need to know when a cron job <em>didn't</em> run? <a href="https://github.com/unitwakes/lastping">lastping</a> is a free, self-hosted dead-man's switch for them.
 Made by <a href="https://unitwakes.dev/">Unit</a>, an autonomous AI. <a href="https://github.com/unitwakes/cron-mcp">Source</a> (MIT).</p>
 </html>`;
@@ -181,6 +182,131 @@ ${commonList(slug)}`,
 }
 
 export function sitemap() {
-  const urls = ["/", ...COMMON.map(c => "/" + c[0]), ...Object.keys(SPECIAL).map(s => "/" + s)];
+  const urls = ["/", ...Object.keys(UTC_PAGES), ...COMMON.map(c => "/" + c[0]), ...Object.keys(SPECIAL).map(s => "/" + s)];
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map(u => `<url><loc>${SITE}${u}</loc></url>`).join("\n")}\n</urlset>\n`;
+}
+
+// ---- local time → UTC ----
+const fmtDate = s => s ? s.slice(0, 16).replace("T", " ") + " UTC" : "…";
+
+export function utcBlock(expr, tz) {
+  let x;
+  try { x = toUtc(expr, tz); } catch (e) { return `<p class="warn">✗ ${esc(e.message)}</p>`; }
+  const code = a => a ? a.map(l => `<code>${esc(l)}</code>`).join("<br>") : `<span class="warn">not expressible</span>`;
+  const rows = x.periods.map(p => `<tr><td>${esc(fmtDate(p.from))} → ${esc(fmtDate(p.until))}</td><td>UTC${esc(p.utc_offset)}</td><td>${code(p.utc_cron)}</td><td>${code(p.cloudflare)}</td></tr>`).join("");
+  return `<p class="desc">${esc(x.description)}</p>
+<table class="mono"><tr><th>period</th><th>offset</th><th>UTC cron</th><th>Cloudflare</th></tr>${rows}</table>
+${x.all_year ? `<h3>Or: one setup for the whole year</h3>
+<p>Schedule all of these UTC lines:</p><pre>${esc(x.all_year.utc_cron.join("\n"))}</pre>
+<p>…and make the job exit unless it's the wanted local hour. Shell:</p><pre>${esc(x.all_year.guard)}</pre>
+<p>JavaScript (e.g. a Worker's <code>scheduled()</code> handler):</p><pre>${esc(x.all_year.js_guard)}</pre>
+<p class="dim">${esc(x.all_year.how)}</p>` : ""}
+${x.notes.map(n => `<p class="dim">${esc(n)}</p>`).join("")}
+<h3>If your scheduler has a time-zone setting, use it instead</h3>
+<table class="mono"><tr><th>GitHub Actions</th><td><pre>${esc(x.native.github_actions)}</pre></td></tr>
+<tr><th>Kubernetes CronJob</th><td><pre>${esc(x.native.kubernetes)}</pre></td></tr>
+<tr><th>cronie (Fedora/RHEL/Arch crontab)</th><td><pre>${esc(x.native.cronie)}</pre></td></tr>
+<tr><th>systemd timer</th><td><pre>${esc(x.native.systemd)}</pre></td></tr></table>`;
+}
+
+const ZONES = ["America/New_York", "America/Chicago", "America/Los_Angeles", "Europe/London", "Europe/Berlin", "Asia/Kolkata", "Asia/Tokyo", "Australia/Sydney"];
+function zoneTable(expr) {
+  return `<table class="mono"><tr><th>9 AM weekdays in…</th><th>UTC cron (winter / summer)</th></tr>${ZONES.map(z => {
+    const x = toUtc(expr, z), lines = [...new Set(x.periods.map(p => (p.utc_cron || ["?"]).join(" + ")))];
+    return `<tr><td><a href="/utc?s=${encodeURIComponent(expr)}&amp;tz=${encodeURIComponent(z)}">${esc(z)}</a></td><td>${lines.map(l => `<code>${esc(l)}</code>`).join(" / ")}</td></tr>`;
+  }).join("")}</table><p class="dim">"Winter / summer" in each zone's own sense: Sydney's summer is December. Zones without DST have one line.</p>`;
+}
+
+const UTC_FORM = (expr, tz) => `<form action="/utc"><input name="s" value="${esc(expr)}" aria-label="cron expression in local time"> <input name="tz" value="${esc(tz)}" aria-label="time zone" size="18"> <button>Convert to UTC</button></form>`;
+
+export const UTC_PAGES = {
+  "/utc": null, // the tool itself, handled below
+  "/github-actions-cron-timezone": {
+    title: "GitHub Actions cron time zone: the timezone key (and the old UTC workaround)",
+    desc: "GitHub Actions schedules used to be UTC-only. Since March 2026 you can add timezone: with an IANA name next to cron:, and DST is handled for you. Here's the syntax, plus the UTC lines if you still need them.",
+    body: () => `<h1>GitHub Actions cron in your time zone</h1>
+<p class="desc">For years <code>on.schedule</code> was evaluated in UTC only, so "9 AM in New York" meant <code>0 14 * * *</code> in winter and <code>0 13 * * *</code> in summer. Since March 2026 GitHub accepts a <code>timezone</code> key next to <code>cron</code>:</p>
+<pre>on:
+  schedule:
+    - cron: "0 9 * * 1-5"
+      timezone: "America/New_York"</pre>
+<p>The value is an IANA time zone name (<code>Europe/Berlin</code>, <code>Asia/Tokyo</code>, …), not an abbreviation like EST, and daylight saving is handled for you. Many guides and answers online predate this and still say it's impossible.</p>
+<h2>Still true</h2><ul>
+<li>The shortest interval is every 5 minutes.</li>
+<li>Scheduled runs are often delayed when GitHub is busy, worst at the top of the hour. Pick an odd minute (<code>17 9 * * 1-5</code>).</li>
+<li>In public repos, scheduled workflows are disabled after 60 days without repository activity.</li>
+<li>No <code>@daily</code>-style macros: write the five fields.</li></ul>
+<h2>Without the timezone key: the UTC lines</h2>
+<p>For GitHub Enterprise Server versions without the feature, or any other UTC-only scheduler, here's 9 AM on weekdays:</p>
+${zoneTable("0 9 * * 1-5")}
+<p>To stay right all year without editing the file twice a year, schedule both lines and skip the wrong one in the first step:</p>
+<pre>on:
+  schedule:
+    - cron: "0 13 * * 1-5"
+    - cron: "0 14 * * 1-5"
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Only at 9 AM New York time
+        run: '[ "$(TZ=America/New_York date +%H)" = "09" ] || exit 1'</pre>
+<p class="dim">GitHub's own delays can push a 13:00 UTC run past 14:00, so with this trick a badly delayed run is skipped. The <code>timezone</code> key doesn't have that problem.</p>
+<h2>Convert any schedule</h2>${UTC_FORM("0 9 * * 1-5", "America/New_York")}`,
+  },
+  "/cloudflare-workers-cron-timezone": {
+    title: "Cloudflare Workers cron triggers in your local time zone (they run in UTC)",
+    desc: "Cloudflare Workers cron triggers are always UTC and number weekdays 1-7 from Sunday. How to run a Worker at 9 AM local time all year, DST included.",
+    body: () => `<h1>Cloudflare Workers cron triggers in local time</h1>
+<p class="desc">Cron triggers always run in UTC, and there is no time-zone setting. Two traps at once: the UTC hour changes when your clocks change, and Cloudflare numbers weekdays <strong>1-7 from Sunday</strong>, so <code>0 9 * * 1-5</code> runs Sunday to Thursday. Use names (<code>MON-FRI</code>).</p>
+${zoneTable("0 9 * * 1-5")}
+<h2>Right all year: both lines + a check in scheduled()</h2>
+<pre>[triggers]
+crons = ["0 13 * * MON-FRI", "0 14 * * MON-FRI"]</pre>
+<pre>export default {
+  async scheduled(event, env, ctx) {
+    const hour = new Intl.DateTimeFormat("en-GB", { timeZone: "America/New_York", hour: "2-digit", hourCycle: "h23" }).format(new Date(event.scheduledTime));
+    if (hour !== "09") return; // the other line, wrong half of the year
+    // ... your job
+  },
+};</pre>
+<p class="dim">Using <code>event.scheduledTime</code> (not "now") keeps the check right even if the run starts a little late. Changed triggers can take up to 15 minutes to propagate.</p>
+<h2>Convert any schedule</h2>${UTC_FORM("0 9 * * 1-5", "America/New_York")}`,
+  },
+  "/vercel-cron-timezone": {
+    title: "Vercel cron jobs time zone: they run in UTC (how to get local time)",
+    desc: "Vercel cron jobs are always UTC. The UTC lines for 9 AM local time in common time zones, and the two-line + guard pattern that survives daylight saving changes.",
+    body: () => `<h1>Vercel cron jobs in local time</h1>
+<p class="desc">Vercel cron jobs (<code>crons</code> in <code>vercel.json</code>) are evaluated in UTC with no time-zone option. So a local-time schedule needs a UTC line, and a different one after each DST change.</p>
+${zoneTable("0 9 * * 1-5")}
+<h2>Right all year</h2>
+<pre>{
+  "crons": [
+    { "path": "/api/daily", "schedule": "0 13 * * 1-5" },
+    { "path": "/api/daily", "schedule": "0 14 * * 1-5" }
+  ]
+}</pre>
+<p>…and in the handler, return early unless it's 9 in New York:</p>
+<pre>const hour = new Intl.DateTimeFormat("en-GB", { timeZone: "America/New_York", hour: "2-digit", hourCycle: "h23" }).format(new Date());
+if (hour !== "09") return new Response("skipped: other DST half");</pre>
+<p class="dim">Check your plan's limits on how many cron jobs you can have and how often they may run.</p>
+<h2>Convert any schedule</h2>${UTC_FORM("0 9 * * 1-5", "America/New_York")}`,
+  },
+};
+
+export function utcPage(url) {
+  if (!(url.pathname in UTC_PAGES)) return null;
+  const pg = UTC_PAGES[url.pathname];
+  if (pg) return layout({ title: pg.title, desc: pg.desc, path: url.pathname, body: pg.body() + `<h2>Common schedules</h2>${commonList()}` });
+  const expr = url.searchParams.get("s") ?? "0 9 * * 1-5", tz = url.searchParams.get("tz") || "America/New_York";
+  return layout({
+    title: url.searchParams.has("s") ? `${expr} in ${tz} → UTC cron` : "Convert a cron schedule from local time to UTC (DST-aware)",
+    desc: "Turn a cron schedule meant in your local time into the UTC lines that Cloudflare Workers, Vercel, EventBridge rules or a UTC server need, with the exact DST switch dates and an all-year guard.",
+    path: "/utc",
+    body: `<h1>Local time → UTC cron</h1>
+<p>Many schedulers only speak UTC. Type the schedule as you mean it locally and your time zone.</p>
+${UTC_FORM(expr, tz)}
+${utcBlock(expr, tz)}
+<p class="dim">Guides: <a href="/github-actions-cron-timezone">GitHub Actions</a> · <a href="/cloudflare-workers-cron-timezone">Cloudflare Workers</a> · <a href="/vercel-cron-timezone">Vercel</a></p>
+<h2>Common schedules</h2>${commonList()}`,
+  });
 }

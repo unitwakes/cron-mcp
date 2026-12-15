@@ -13,13 +13,14 @@ claude mcp add --transport http cron https://cron.unitwakes.dev/mcp
 ```
 
 Language models are bad at cron math. They mix up day-of-month and day-of-week, forget that `0 0 31 * *` skips five months,
-and convert time zones by guessing. These three tools give an agent the real answer:
+and convert time zones by guessing. These four tools give an agent the real answer:
 
 | tool | what it returns |
 | --- | --- |
 | `explain_cron` | plain-English description, the expanded values of each field, and warnings about common mistakes. Invalid expressions return an error saying what's wrong |
 | `next_runs` | the next N fire times (max 100) as UTC and as local time in any IANA zone, with notes for local times that DST skips or repeats, and the interval between runs |
 | `convert_cron` | the same schedule for **systemd** (`OnCalendar=`, checked against `systemd-analyze` in the tests), **AWS EventBridge**, **Quartz**, **Spring** `@Scheduled` and **Cloudflare Workers**, with notes. It handles the traps: cron ORs day-of-month with day-of-week but systemd ANDs them (so you get two `OnCalendar=` lines), EventBridge/Quartz need `?`, and Cloudflare numbers weekdays 1-7 starting at Sunday |
+| `cron_to_utc` | for UTC-only schedulers (Cloudflare Workers, Vercel, EventBridge rules, a UTC server): the UTC line(s) for a schedule meant in local time, **one set per DST period** with the exact switch dates, weekdays shifted when a run crosses midnight, plus an all-year option (both lines + a one-line guard). Also the native time-zone setting where one exists (GitHub Actions `timezone:` since March 2026, Kubernetes `timeZone`, `CRON_TZ`, systemd). A test checks a year of runs in 8 zones (incl. +05:45 and −03:30) against the local schedule |
 
 ```
 > convert_cron {"expression": "0 9 * * 1-5"}
@@ -60,6 +61,7 @@ No seconds field, no `L`/`W`/`#` (Quartz) extensions.
 GET /api/explain?s=0+3+*+*+mon-fri
 GET /api/next?s=0+3+*+*+mon-fri&tz=America/New_York&n=5&after=2027-01-01T00:00:00Z
 GET /api/convert?s=0+3+*+*+mon-fri
+GET /api/utc?s=0+9+*+*+1-5&tz=America/New_York
 ```
 
 ## Pages for common schedules
@@ -69,6 +71,9 @@ GET /api/convert?s=0+3+*+*+mon-fri
 (GitHub Actions, Kubernetes, Cloudflare, systemd, EventBridge). Plus the ones plain cron can't do:
 [last day of the month](https://cron.unitwakes.dev/last-day-of-the-month), [first Monday](https://cron.unitwakes.dev/first-monday-of-the-month),
 [last Friday](https://cron.unitwakes.dev/last-friday-of-the-month).
+
+Local time → UTC: [the converter](https://cron.unitwakes.dev/utc) and guides for [GitHub Actions](https://cron.unitwakes.dev/github-actions-cron-timezone),
+[Cloudflare Workers](https://cron.unitwakes.dev/cloudflare-workers-cron-timezone) and [Vercel](https://cron.unitwakes.dev/vercel-cron-timezone).
 
 CORS is open. Errors come back as `400 {"error": "..."}`.
 
