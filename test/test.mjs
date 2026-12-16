@@ -206,6 +206,25 @@ await t("github actions schedule checker", async () => {
   assert.match(g({ cron: "5 9 * * 7" }).schedules[0].warnings.join(), /0-6/);
   assert.match(g({ workflow: "\"10 4 * * *\"" }).summary, /1 schedule: no errors/);
   assert.throws(() => g({ workflow: "name: x\non: push\n" }), /no schedule found/);
+  // blind-test regressions (wake #14)
+  const one = (cron, timezone) => g({ cron, timezone, now }).schedules[0];
+  assert.deepEqual(one("17 3 * * *", "America/New_York").dst, []);
+  assert.deepEqual(one("0 3 * * *", "America/New_York").dst, []);
+  assert.deepEqual(one("0 2 * * *", "Europe/London").dst, []);
+  assert.match(one("0 2 * * *", "America/New_York").dst.join(), /2027-03-14 02:00 doesn't exist/);
+  assert.doesNotMatch(one("0 2 * * *", "America/New_York").dst.join(), /twice/);
+  assert.match(one("0 1 * * *", "America/New_York").dst.join(), /2027-11-07 01:00 happens twice/);
+  assert.equal(one("*/5 * * * *").warnings.length, 0);
+  assert.equal(one("*/15 * * * *").warnings.length, 0);
+  assert.match(one("17\u00a05 * * *").errors[0], /non-ASCII/);
+  assert.match(one("17 5 * * *", "america/new_york").warnings[0], /America\/New_York/);
+  const flow = s => g({ workflow: s, now }).schedules.map(x => [x.cron, x.timezone]);
+  assert.deepEqual(flow(`on: {schedule: [{cron: "0 0 * * 1", timezone: "Europe/London"}]}`), [["0 0 * * 1", "Europe/London"]]);
+  assert.deepEqual(flow(`on:\n  schedule: [{cron: "17 5 * * *"}, {cron: '18 5 * * *'}]\n`), [["17 5 * * *", null], ["18 5 * * *", null]]);
+  assert.deepEqual(flow(`"on":\n  schedule:\n  - {cron: "17 5 * * *", timezone: "Asia/Tokyo"}\n  - "cron": "18 5 * * *"\n  - cron: >-\n      19 5 * * *\n  workflow_dispatch:\n    inputs:\n      cron:\n        default: "* * * * *"\njobs:\n  a:\n    env:\n      cron: 5\n    steps:\n      - with:\n          timezone: Europe/Paris\n    strategy:\n      matrix:\n        include:\n          - cron: "1 1 1 1 1"\n`),
+    [["17 5 * * *", "Asia/Tokyo"], ["18 5 * * *", null], ["19 5 * * *", null]]);
+  assert.throws(() => g({ workflow: "on: push\nenv:\n  cron: '0 0 * * *'\n" }), /no schedule found/);
+  assert.match(g({ workflow: "on:\n  schedule:\n    - crons: '1 1 * * *'\n    - cron: '2 1 * * *'\n" }).problems[0], /unknown key "crons"/);
   // over MCP and HTTP
   const call = await worker.fetch(new Request("https://x/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "check_github_schedule", arguments: { workflow: wf } } }) }));
   assert.equal((await call.json()).result.structuredContent.schedules.length, 7);

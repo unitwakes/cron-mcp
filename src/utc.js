@@ -23,6 +23,7 @@ export function periods(tz, from) {
     if (o === cur) continue;
     let lo = t, hi = t + 86400; // offset(lo) = cur, offset(hi) = o
     while (hi - lo > 60) { const mid = lo + Math.floor((hi - lo) / 120) * 60; if (tzOffset(tz, mid) === cur) lo = mid; else hi = mid; }
+    hi = Math.floor(hi / 60) * 60; // transitions happen on whole minutes; `from` may not be minute-aligned
     out.push({ offset: cur, from: start, until: hi });
     cur = o; start = hi;
   }

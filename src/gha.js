@@ -15,12 +15,11 @@ const wall = t => new Date(t * 1000).toISOString().slice(0, 16).replace("T", " "
 const MACRO_EQ = { "@hourly": "0 * * * *", "@daily": "0 0 * * *", "@midnight": "0 0 * * *", "@weekly": "0 0 * * 0", "@monthly": "0 0 1 * *", "@yearly": "0 0 1 1 *", "@annually": "0 0 1 1 *" };
 
 // A minute that isn't :00, chosen from the expression so the same input always gets the same advice.
-function oddMinute(seed, step = 60) {
+function oddMinute(seed) {
   let h = 7;
   for (const ch of seed) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  const span = Math.min(step, 15); // stay close to the hour the user picked
-  for (let i = 0; i < span; i++) { const m = (h + i) % span; if (m >= 3 && m % 5 !== 0) return m; }
-  return 1 + (h % (span - 1));
+  const ok = [3, 4, 6, 7, 8, 9, 11, 12, 13, 14]; // close to the hour the user picked, not on a round number
+  return ok[h % ok.length];
 }
 
 // Read one YAML scalar value the way GitHub's parser would (good enough for cron/timezone lines).
@@ -31,30 +30,133 @@ function scalar(raw) {
   return { value: s.replace(/\s+#.*$/, "").trim(), quoted: false };
 }
 
-// Pull schedule entries out of workflow text without a YAML library: list items under `schedule:`
-// with cron / timezone keys. Returns { items, problems }.
-export function extractSchedules(text) {
-  const lines = String(text).replace(/\r\n?/g, "\n").split("\n");
-  const items = [], problems = [];
-  let cur = null, keyCol = -1, sawSchedule = false;
-  lines.forEach((line, i) => {
-    if (/^\s*#/.test(line) || !line.trim()) return;
-    if (/^\s*schedule\s*:/.test(line)) sawSchedule = true;
-    const m = line.match(/^(\s*)(-\s+)?(cron|timezone)\s*:(.*)$/);
-    if (m) {
-      if (/\t/.test(m[1])) problems.push(`Line ${i + 1}: indented with a tab. YAML doesn't allow tabs for indentation, so the workflow won't load.`);
-      const col = m[1].length + (m[2] ? m[2].length : 0);
-      if (m[2] || !cur || col !== keyCol) { cur = { line: i + 1 }; items.push(cur); keyCol = col; }
-      if (cur[m[3]]) problems.push(`Line ${i + 1}: a second "${m[3]}:" in the same list item. Start a new item with "- cron:".`);
-      cur[m[3]] = { ...scalar(m[4]), line: i + 1, raw: m[4].trim() };
-      return;
+// Tiny YAML flow-collection parser ([...], {...}, quoted and plain scalars): enough for
+// `schedule: [{cron: "..."}]` and `on: {schedule: [...]}`. Scalars become {value, quoted}.
+function parseFlow(src) {
+  let i = 0;
+  const ws = () => { while (i < src.length && /\s/.test(src[i])) i++; };
+  function value() {
+    ws();
+    const ch = src[i];
+    if (ch === "[") { i++; const out = []; for (;;) { ws(); if (src[i] === "]") { i++; return out; } out.push(value()); ws(); if (src[i] === ",") i++; else if (src[i] === "]") { i++; return out; } else throw new Error("bad flow list"); } }
+    if (ch === "{") {
+      i++; const out = {};
+      for (;;) {
+        ws(); if (src[i] === "}") { i++; return out; }
+        const k = value(); ws(); if (src[i] !== ":") throw new Error("bad flow mapping"); i++;
+        out[k.value] = value(); ws();
+        if (src[i] === ",") i++; else if (src[i] === "}") { i++; return out; } else throw new Error("bad flow mapping");
+      }
     }
-    // any other key at the same column ends nothing; a new list item or a dedent closes the current item
-    const ind = line.match(/^(\s*)/)[1].length;
-    if (cur && (ind < keyCol || /^\s*-\s/.test(line))) cur = null;
-  });
-  if (items.length && !sawSchedule) problems.push('Found cron lines but no "schedule:" key. They must sit under on: → schedule: as a list ("- cron: ...").');
-  return { items, problems };
+    if (ch === '"') { const m = src.slice(i).match(/^"((?:[^"\\]|\\.)*)"/); if (!m) throw new Error("unclosed quote"); i += m[0].length; return { value: m[1].replace(/\\(.)/g, "$1"), quoted: true }; }
+    if (ch === "'") { const m = src.slice(i).match(/^'((?:[^']|'')*)'/); if (!m) throw new Error("unclosed quote"); i += m[0].length; return { value: m[1].replace(/''/g, "'"), quoted: true }; }
+    const m = src.slice(i).match(/^(?:[^,\[\]{}:]|:(?!\s))*/); i += m[0].length;
+    return { value: m[0].trim(), quoted: false };
+  }
+  return value();
+}
+
+// Text from line i, column col onward until the brackets opened there are balanced (quotes respected).
+function collectFlow(lines, i, col) {
+  let depth = 0, q = null, out = "";
+  for (let j = i; j < lines.length; j++) {
+    const s = j === i ? lines[j].slice(col) : lines[j];
+    for (let k = 0; k < s.length; k++) {
+      const ch = s[k];
+      if (q) { if (ch === "\\" && q === '"') { out += ch + (s[k + 1] ?? ""); k++; continue; } if (ch === q) q = null; }
+      else if (ch === '"' || ch === "'") q = ch;
+      else if (ch === "#" && (k === 0 || /\s/.test(s[k - 1]))) break;
+      else if (ch === "[" || ch === "{") depth++;
+      else if (ch === "]" || ch === "}") { depth--; if (depth === 0) return { text: out + ch, end: j }; }
+      out += ch;
+    }
+    out += "\n";
+  }
+  return { text: out, end: lines.length - 1, unclosed: true };
+}
+
+const fromFlowItem = (obj, line, problems) => {
+  const it = { line };
+  if (!obj || typeof obj !== "object" || Array.isArray(obj) || "value" in obj && "quoted" in obj && Object.keys(obj).length === 2 && typeof obj.value === "string") {
+    problems.push(`Line ${line}: each schedule entry must be a mapping like {cron: "..."}.`); return null;
+  }
+  for (const [k, v] of Object.entries(obj)) {
+    if (k === "cron" || k === "timezone") it[k] = { value: v && typeof v.value === "string" ? v.value : "", quoted: !!(v && v.quoted), line };
+    else problems.push(`Line ${line}: unknown key "${k}" in a schedule entry (only cron and timezone are allowed).`);
+  }
+  return it;
+};
+
+// Pull schedule entries out of workflow text without a YAML library: only `on:` → `schedule:`
+// (block or flow style), keys cron / timezone. Returns { items, problems }.
+export function extractSchedules(text) {
+  const lines = String(text).replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").split("\n");
+  const items = [], problems = [];
+  const KEY = /^(\s*)(-\s*)?(["']?)([A-Za-z_][\w-]*)\3\s*:(?=\s|$)(.*)$/;
+  let stack = [], sched = null, cur = null, keyCol = -1, sawSchedule = false;
+  const flowSchedule = (list, line) => {
+    if (!Array.isArray(list)) { problems.push(`Line ${line}: schedule must be a list of {cron: "..."} entries.`); return; }
+    for (const o of list) { const it = fromFlowItem(o, line, problems); if (it) items.push(it); }
+  };
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (/^\s*(#|$)/.test(line)) continue;
+    if (/^(---|\.\.\.)(\s|$)/.test(line)) { stack = []; sched = null; cur = null; continue; }
+    const ind = line.match(/^[ \t]*/)[0].length;
+    if (sched && (ind < sched.indent || (ind === sched.indent && !/^\s*-/.test(line)))) { sched = null; cur = null; }
+    const m = line.match(KEY);
+    if (sched) {
+      if (/\t/.test(line.match(/^[ \t]*/)[0])) problems.push(`Line ${i + 1}: indented with a tab. YAML doesn't allow tabs for indentation, so the workflow won't load.`);
+      const fm = line.match(/^(\s*-\s*)\{/);
+      if (fm) {
+        const f = collectFlow(lines, i, fm[1].length);
+        try { const it = fromFlowItem(parseFlow(f.text), i + 1, problems); if (it) items.push(it); } catch (e) { problems.push(`Line ${i + 1}: can't read this flow mapping (${e.message}).`); }
+        i = f.end; cur = null; continue;
+      }
+      if (!m) { if (/^\s*-/.test(line)) { cur = null; problems.push(`Line ${i + 1}: schedule entries must look like "- cron: ...".`); } continue; }
+      const col = m[1].length + (m[2] ? m[2].length : 0);
+      if (m[2] || !cur || col !== keyCol) {
+        if (!m[2] && cur && col > keyCol) continue; // nested deeper than the entry's keys: not ours
+        cur = { line: i + 1 }; items.push(cur); keyCol = col;
+      }
+      const k = m[4];
+      if (k !== "cron" && k !== "timezone") { problems.push(`Line ${i + 1}: unknown key "${k}" in a schedule entry (only cron and timezone are allowed).`); continue; }
+      if (cur[k]) problems.push(`Line ${i + 1}: a second "${k}:" in the same list item. Start a new item with "- cron:".`);
+      let v = scalar(m[5]);
+      if (!v.quoted && /^[>|][-+0-9]*$/.test(v.value)) { // block scalar: value on the next line
+        const nx = lines.slice(i + 1).find(l => l.trim() && !/^\s*#/.test(l));
+        v = { value: nx ? nx.trim() : "", quoted: true };
+        while (i + 1 < lines.length && (!lines[i + 1].trim() || lines[i + 1].match(/^[ \t]*/)[0].length > col)) i++;
+      }
+      cur[k] = { ...v, line: i + 1 };
+      continue;
+    }
+    if (!m) continue;
+    const col = m[1].length + (m[2] ? m[2].length : 0), key = m[4], rest = m[5].trim();
+    while (stack.length && stack[stack.length - 1].indent >= col) stack.pop();
+    const parent = stack.length ? stack[stack.length - 1].key : null;
+    if (key === "schedule" && stack.length === 1 && (parent === "on" || parent === "true")) {
+      sawSchedule = true;
+      if (rest.startsWith("[")) {
+        const f = collectFlow(lines, i, line.indexOf("[", line.indexOf(":") + 1));
+        try { flowSchedule(parseFlow(f.text), i + 1); } catch (e) { problems.push(`Line ${i + 1}: can't read this flow list (${e.message}).`); }
+        i = f.end;
+      } else if (!rest || rest.startsWith("#")) sched = { indent: ind };
+      else problems.push(`Line ${i + 1}: schedule must be a list of "- cron: ..." entries.`);
+      continue;
+    }
+    if ((key === "on" || key === "true") && !stack.length && rest.startsWith("{")) {
+      const f = collectFlow(lines, i, line.indexOf("{", line.indexOf(":") + 1));
+      try {
+        const o = parseFlow(f.text);
+        if (o.schedule) { sawSchedule = true; flowSchedule(o.schedule, i + 1); }
+      } catch (e) { problems.push(`Line ${i + 1}: can't read the on: mapping (${e.message}).`); }
+      i = f.end;
+      continue;
+    }
+    stack.push({ indent: col, key });
+  }
+  return { items, problems, sawSchedule };
 }
 
 function minGapMinutes(c) {
@@ -93,6 +195,7 @@ function checkOne(cronV, tzV, now, count) {
     r.errors.push(`GitHub Actions doesn't support ${expr}.${eq ? ` Write the five fields instead: "${eq}" (better: "${eq.replace(/^0 /, `${oddMinute(expr)} `)}", off the top of the hour).` : ""}`);
     return r;
   }
+  if (/[^\x20-\x7e]/.test(expr)) { r.errors.push("Contains a non-ASCII character (e.g. a non-breaking space or a smart quote). Retype it with plain spaces."); return r; }
   let c, x;
   try { c = parseCron(expr); x = explain(expr); } catch (e) { r.errors.push(`Invalid cron: ${e.message}.`); return r; }
   r.description = x.description;
@@ -101,10 +204,10 @@ function checkOne(cronV, tzV, now, count) {
   if (/(^|[,\-])7($|[,\-/])/.test(f[4])) r.warnings.push('Day-of-week 7: GitHub documents 0-6 (SUN-SAT). Use 0 or SUN for Sunday.');
   const gap = minGapMinutes(c);
   if (gap != null && gap < 5) r.errors.push(`Fires every ${gap} minute${gap > 1 ? "s" : ""} at times, but GitHub's shortest interval is every 5 minutes, so you'll get fewer runs than this asks for. Use "*/5" or slower.`);
-  if (c.min.set.has(0)) {
-    const step = f[0].match(/^\*\/(\d+)$/), m = oddMinute(expr, step ? +step[1] : 60);
-    const better = f[0] === "0" ? [m, ...f.slice(1)].join(" ") : step && +step[1] > 1 && 60 % +step[1] === 0 ? [`${m}-59/${step[1]}`, ...f.slice(1)].join(" ") : null;
-    r.warnings.push(`Runs at minute 0. GitHub's docs say the start of every hour is peak load: scheduled runs get delayed then, and queued ones can be dropped.${better ? ` Shift it, e.g. "${better}".` : " Move it off :00."}`);
+  // Minute 0 matters for hourly-or-slower schedules; "*/5" can't avoid :00 and isn't worse for it.
+  if (c.min.set.has(0) && !/\//.test(f[0])) {
+    const better = f[0] === "0" ? [oddMinute(expr), ...f.slice(1)].join(" ") : null;
+    r.warnings.push(`Runs at minute 0. GitHub's docs say the start of every hour is peak load: scheduled runs get delayed then, and queued ones can be dropped.${better ? ` Shift it a few minutes, e.g. "${better}".` : " Move it off :00."}`);
     if (better) r.suggestion = better;
   }
   let tz = "UTC";
@@ -113,14 +216,17 @@ function checkOne(cronV, tzV, now, count) {
     if (!t) r.errors.push('"timezone:" is empty.');
     else if (!validTz(t)) r.errors.push(`Unknown time zone "${t}". Use an IANA name like "America/New_York" or "Europe/Berlin".`);
     else if (!/\//.test(t) && !/^(UTC|Etc\/UTC|GMT)$/i.test(t)) r.errors.push(`"${t}" is an abbreviation or legacy alias, not a location. GitHub wants an IANA name like "America/New_York" (abbreviations like EST don't follow daylight saving).`);
-    else tz = t;
+    else {
+      tz = t;
+      const canon = new Intl.DateTimeFormat("en-US", { timeZone: t }).resolvedOptions().timeZone;
+      if (canon !== t && canon.toLowerCase() === t.toLowerCase()) r.warnings.push(`Write the time zone as "${canon}". IANA names are case-sensitive in many tools.`);
+    }
     if (tz !== "UTC") r.dst = dstEffects(c, tz, now);
   }
   if (r.errors.length) return r;
   const n = nextRuns(expr, { tz, count, after: new Date(now * 1000).toISOString() });
   r.runs_in = tz;
   r.next_runs = n.runs.map(({ utc, local, weekday }) => (tz === "UTC" ? { utc, weekday } : { utc, local, weekday }));
-  if (n.interval) r.interval = n.interval;
   if (n.never) r.errors.push(n.never);
   if (!tzV) r.note = "No timezone: key, so this runs in UTC.";
   return r;
@@ -145,8 +251,11 @@ export function checkGithubSchedule({ workflow, cron, timezone, now, count = 3 }
     items = [{ line: 1, cron: { ...q, line: 1 }, ...(timezone ? { timezone: { value: String(timezone), quoted: true, line: 1 } } : {}) }];
   } else if (text.trim()) {
     if (text.length > 100000) throw new Error("workflow is too long (max 100 kB)");
-    ({ items, problems } = extractSchedules(text));
-    if (!items.length) {
+    let sawSchedule;
+    ({ items, problems, sawSchedule } = extractSchedules(text));
+    items = items.filter(it => it.cron || it.timezone);
+    if (!items.length && sawSchedule) problems.push('"schedule:" has no "- cron:" entries, so this workflow never runs on a schedule.');
+    else if (!items.length) {
       const one = text.trim().replace(/^["']|["']$/g, "");
       if (/^(\S+\s+){4}\S+$/.test(one) || /^@\w+$/.test(one)) items = [{ line: 1, cron: { value: one, quoted: true, line: 1 }, ...(timezone ? { timezone: { value: String(timezone), quoted: true, line: 1 } } : {}) }];
       else throw new Error('no schedule found. Paste the workflow YAML (with "on: schedule: - cron: ..."), or pass a single cron line.');
