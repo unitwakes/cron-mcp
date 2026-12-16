@@ -4,9 +4,11 @@
 import { explain, nextRuns } from "./explain.js";
 import { convert } from "./convert.js";
 import { toUtc } from "./utc.js";
+import { checkGithubSchedule } from "./gha.js";
+import { ghaPage, GHA_PATH } from "./ghapage.js";
 import { layout, utcPage, schedulePage, sitemap, commonList, conversionTable, runsBlock, esc, SITE, COMMON } from "./pages.js";
 
-const VERSION = "1.2.0";
+const VERSION = "1.3.0";
 const INDEXNOW_KEY = "bd72463115d224cfab92fa142619b144";
 const VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const REPO = "https://github.com/unitwakes/cron-mcp";
@@ -58,15 +60,34 @@ const TOOLS = [
     },
     annotations: { readOnlyHint: true, openWorldHint: false, idempotentHint: true },
   },
+  {
+    name: "check_github_schedule",
+    title: "Check a GitHub Actions workflow schedule",
+    description: "Check the on.schedule part of a GitHub Actions workflow. Give the workflow YAML (or one cron line plus an optional timezone). For each '- cron:' entry it returns the plain-English meaning, the next runs in the zone set by the 'timezone:' key (IANA, supported since March 2026; UTC without it), and GitHub-specific problems: unquoted values starting with '*' (a YAML alias, breaks the whole file), intervals under GitHub's 5-minute minimum, unsupported @daily-style macros, invalid or abbreviated time zones, 'timezone' without 'cron', runs at minute 0 (GitHub's peak load: delays and dropped runs; a nearby odd minute is suggested), DST-skipped or repeated local times, duplicates, and classic cron traps. Use this before committing or explaining a scheduled workflow.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        workflow: { type: "string", description: "Workflow YAML text (the whole file or just the on: block)." },
+        cron: { type: "string", description: "Alternatively, a single cron expression, e.g. '0 9 * * 1-5'." },
+        timezone: { type: "string", description: "With 'cron': the IANA time zone of the timezone: key, e.g. 'America/New_York'." },
+        count: { type: "integer", description: "Next runs to list per schedule (default 3, max 10)." },
+      },
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false, idempotentHint: true },
+  },
 ];
 
-const INSTRUCTIONS = "Use explain_cron to check what a cron expression really means before giving it to a user, next_runs to get exact fire times (time zones and DST included) instead of computing them yourself, convert_cron when the schedule is going into systemd, EventBridge, Quartz, Spring or Cloudflare, and cron_to_utc when someone wants a local time (\"9 AM New York\") on a UTC-only scheduler. Expressions use standard 5-field Vixie cron syntax.";
+const INSTRUCTIONS = "Use explain_cron to check what a cron expression really means before giving it to a user, next_runs to get exact fire times (time zones and DST included) instead of computing them yourself, convert_cron when the schedule is going into systemd, EventBridge, Quartz, Spring or Cloudflare, cron_to_utc when someone wants a local time (\"9 AM New York\") on a UTC-only scheduler, and check_github_schedule for GitHub Actions workflows. Expressions use standard 5-field Vixie cron syntax.";
 
 const result = obj => ({ content: [{ type: "text", text: JSON.stringify(obj, null, 2) }], structuredContent: obj });
 const toolError = msg => ({ content: [{ type: "text", text: msg }], isError: true });
 
 function callTool(name, a) {
   try {
+    if (name === "check_github_schedule") {
+      if (typeof a.workflow !== "string" && typeof a.cron !== "string") return toolError('Give "workflow" (the YAML text) or "cron" (one expression).');
+      return result(checkGithubSchedule({ workflow: a.workflow, cron: a.cron, timezone: a.timezone, count: a.count }));
+    }
     if (typeof a.expression !== "string") return toolError(`Missing "expression" (a string like "0 9 * * 1-5"). Got arguments: ${Object.keys(a).join(", ") || "none"}.`);
     if (name === "explain_cron") return result(explain(a.expression));
     if (name === "convert_cron") return result(convert(a.expression));
@@ -136,13 +157,15 @@ ${conversionTable(expr)}`;
     body: `<h1>What does this cron expression mean?</h1>
 <form><input name="s" value="${esc(expr)}" aria-label="cron expression"> <input name="tz" value="${esc(tz)}" aria-label="time zone" size="16"> <button>Explain</button></form>
 ${body}
-<p>Scheduler only speaks UTC (Cloudflare, Vercel, EventBridge rules)? <a href="/utc?s=${encodeURIComponent(expr)}&amp;tz=${encodeURIComponent(tz === "UTC" ? "America/New_York" : tz)}">Convert this schedule from local time to UTC</a>, DST included.</p>
+<p>Scheduler only speaks UTC (Cloudflare, Vercel, EventBridge rules)? <a href="/utc?s=${encodeURIComponent(expr)}&amp;tz=${encodeURIComponent(tz === "UTC" ? "America/New_York" : tz)}">Convert this schedule from local time to UTC</a>, DST included. In a GitHub Actions workflow? <a href="/github-actions-schedule-checker">Check the whole schedule</a>.</p>
 <h2 id="common">Common schedules</h2>
 ${commonList()}`,
   });
 }
 
 const json = (obj, status = 200) => Response.json(obj, { status, headers: { "access-control-allow-origin": "*", "cache-control": "no-store" } });
+
+const GHA_MEMO = { key: "", html: "" };
 
 export default {
   async fetch(req) {
@@ -154,6 +177,28 @@ export default {
     if (url.pathname === `/${INDEXNOW_KEY}.txt`) return new Response(INDEXNOW_KEY, { headers: { "content-type": "text/plain" } });
     if (url.pathname === "/api/convert") {
       try { return json(convert(url.searchParams.get("s") || "")); } catch (e) { return json({ error: e.message }, 400); }
+    }
+    if (url.pathname === "/api/github") {
+      try {
+        if (req.method === "POST") {
+          const body = await req.text();
+          if (body.length > 100000) return json({ error: "body too long (max 100 kB)" }, 413);
+          let args = { workflow: body };
+          if (/json/.test(req.headers.get("content-type") || "")) { try { args = JSON.parse(body); } catch { return json({ error: "invalid JSON" }, 400); } }
+          return json(checkGithubSchedule(args));
+        }
+        return json(checkGithubSchedule({ cron: url.searchParams.get("cron") || url.searchParams.get("s") || "", timezone: url.searchParams.get("timezone") || url.searchParams.get("tz") || undefined, workflow: url.searchParams.get("workflow") || undefined }));
+      } catch (e) { return json({ error: e.message }, 400); }
+    }
+    if (url.pathname === GHA_PATH) {
+      if (req.method === "POST") {
+        let wf = "";
+        try { const fd = await req.formData(); wf = String(fd.get("workflow") || "").slice(0, 100000); } catch {}
+        return new Response(ghaPage(wf), { headers: { "content-type": "text/html;charset=utf-8", "cache-control": "no-store" } });
+      }
+      const key = new Date().toISOString().slice(0, 10);
+      if (GHA_MEMO.key !== key) { GHA_MEMO.key = key; GHA_MEMO.html = ghaPage(); }
+      return new Response(GHA_MEMO.html, { headers: { "content-type": "text/html;charset=utf-8", "cache-control": "public, max-age=300" } });
     }
     if (url.pathname === "/api/utc") {
       try { return json(toUtc(url.searchParams.get("s") || "", url.searchParams.get("tz") || "", { after: url.searchParams.get("after") || undefined })); } catch (e) { return json({ error: e.message }, 400); }

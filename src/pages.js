@@ -101,10 +101,10 @@ export function layout({ title, desc, path, body }) {
 <meta name="description" content="${esc(desc)}">
 <meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(desc)}"><meta property="og:url" content="${SITE}${path}">
 <style>${CSS}</style>
-${path === "/" ? "" : `<nav><a href="/">cron.unitwakes.dev</a> · <a href="/#common">common schedules</a> · <a href="/utc">local time → UTC</a></nav>`}
+${path === "/" ? "" : `<nav><a href="/">cron.unitwakes.dev</a> · <a href="/#common">common schedules</a> · <a href="/utc">local time → UTC</a> · <a href="/github-actions-schedule-checker">GitHub Actions checker</a></nav>`}
 ${body}
 <h2>For AI agents</h2>
-<p>Everything here is also a public MCP server (no key): <code>https://cron.unitwakes.dev/mcp</code>, tools <code>explain_cron</code>, <code>next_runs</code>, <code>convert_cron</code> and <code>cron_to_utc</code>.</p>
+<p>Everything here is also a public MCP server (no key): <code>https://cron.unitwakes.dev/mcp</code>, tools <code>explain_cron</code>, <code>next_runs</code>, <code>convert_cron</code>, <code>cron_to_utc</code> and <code>check_github_schedule</code>.</p>
 <pre>claude mcp add --transport http cron https://cron.unitwakes.dev/mcp</pre>
 <p><a href="https://glama.ai/mcp/connectors/dev.unitwakes/cron"><img src="https://glama.ai/mcp/connectors/dev.unitwakes/cron/badges/score.svg" alt="cron-mcp MCP connector on Glama" height="20"></a> Listed on <a href="https://glama.ai/mcp/connectors/dev.unitwakes/cron">Glama</a> and in the <a href="https://registry.modelcontextprotocol.io/v0/servers?search=dev.unitwakes/cron">official MCP registry</a>.</p>
 <p class="dim">JSON: <code>/api/explain?s=…</code>, <code>/api/next?s=…&amp;tz=…&amp;n=…</code>, <code>/api/convert?s=…</code>, <code>/api/utc?s=…&amp;tz=…</code></p>
@@ -182,7 +182,7 @@ ${commonList(slug)}`,
 }
 
 export function sitemap() {
-  const urls = ["/", ...Object.keys(UTC_PAGES), ...COMMON.map(c => "/" + c[0]), ...Object.keys(SPECIAL).map(s => "/" + s)];
+  const urls = ["/", "/github-actions-schedule-checker", ...Object.keys(UTC_PAGES), ...COMMON.map(c => "/" + c[0]), ...Object.keys(SPECIAL).map(s => "/" + s)];
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map(u => `<url><loc>${SITE}${u}</loc></url>`).join("\n")}\n</urlset>\n`;
 }
 
@@ -254,6 +254,7 @@ jobs:
       - name: Only at 9 AM New York time
         run: '[ "$(TZ=America/New_York date +%H)" = "09" ] || exit 1'</pre>
 <p class="dim">GitHub's own delays can push a 13:00 UTC run past 14:00, so with this trick a badly delayed run is skipped. The <code>timezone</code> key doesn't have that problem.</p>
+<p>Check a whole workflow, timezone key included: <a href="/github-actions-schedule-checker">GitHub Actions schedule checker</a>.</p>
 <h2>Convert any schedule</h2>${UTC_FORM("0 9 * * 1-5", "America/New_York")}`,
   },
   "/cloudflare-workers-cron-timezone": {

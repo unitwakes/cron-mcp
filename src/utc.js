@@ -15,7 +15,7 @@ const fmtOff = s => `${s < 0 ? "-" : "+"}${pad(Math.floor(Math.abs(s) / 3600))}:
 const iso = t => new Date(t * 1000).toISOString().replace(".000", "");
 
 // Offset periods for the 12 months after `from` (unix s): [{offset, from, until}], transitions found to the minute.
-function periods(tz, from) {
+export function periods(tz, from) {
   const end = from + 366 * 86400, out = [];
   let cur = tzOffset(tz, from), start = from;
   for (let t = from; t < end; t += 86400) {

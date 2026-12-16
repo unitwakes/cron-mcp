@@ -65,7 +65,7 @@ await t("MCP protocol", async () => {
   assert.equal(init.result.protocolVersion, "2025-06-18");
   assert.equal((await post({ jsonrpc: "2.0", method: "notifications/initialized" })).status, 202);
   const tools = (await (await post({ jsonrpc: "2.0", id: 2, method: "tools/list" })).json()).result.tools.map(x => x.name);
-  assert.deepEqual(tools, ["explain_cron", "next_runs", "convert_cron", "cron_to_utc"]);
+  assert.deepEqual(tools, ["explain_cron", "next_runs", "convert_cron", "cron_to_utc", "check_github_schedule"]);
   const r = (await (await post({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "next_runs", arguments: { expression: "@daily", tz: "Asia/Tokyo", count: 2, after: "2027-01-01T00:00:00Z" } } })).json()).result;
   assert.equal(r.structuredContent.runs[0].utc, "2027-01-01T15:00:00Z");
   assert.equal(r.structuredContent.runs[0].unix, undefined);
@@ -139,7 +139,7 @@ await t("schedule pages, sitemap, robots", async () => {
   for (const slug of Object.keys(SPECIAL)) assert.equal((await get("/" + slug)).status, 200, slug);
   assert.equal((await get("/nope-nope")).status, 404);
   const sm = await (await get("/sitemap.xml")).text();
-  assert.equal((sm.match(/<loc>/g) || []).length, 5 + COMMON.length + Object.keys(SPECIAL).length);
+  assert.equal((sm.match(/<loc>/g) || []).length, 6 + COMMON.length + Object.keys(SPECIAL).length);
   assert.match(await (await get("/robots.txt")).text(), /Sitemap:/);
   assert.equal((await (await get("/api/convert?s=@daily")).json()).systemd.OnCalendar[0], "*-*-* 00:00:00");
   assert.equal(new Set(COMMON.map(c => c[0])).size, COMMON.length);
@@ -179,6 +179,42 @@ await t("cron_to_utc matches local schedule for a year", async () => {
   }
   assert.ok(toUtc("0 0 1 * *", "Europe/Berlin").periods.every(p => p.utc_cron === null));
   assert.throws(() => toUtc("0 9 * * *", "Mars/Base"), /time zone/);
+});
+
+await t("github actions schedule checker", async () => {
+  const { checkGithubSchedule: g } = await import("../src/gha.js");
+  const now = Date.parse("2027-01-10T00:00:00Z");
+  const wf = `on:\n  push:\n  schedule:\n    - cron: "17 9 * * 1-5"\n      timezone: "America/New_York"\n    - cron: */15 * * * *\n    - cron: '30 2 * * *' # x\n      timezone: Europe/Berlin\n    - cron: "@daily"\n    - timezone: "EST"\n    - cron: "*/2 * * * *"\n    - cron: "17 9 * * 1-5"\n      timezone: "America/New_York"\n`;
+  const r = g({ workflow: wf, now });
+  const [a, b, c, d, e, f, h] = r.schedules;
+  assert.equal(r.schedules.length, 7);
+  assert.deepEqual([a.errors, a.warnings], [[], []]);
+  assert.equal(a.next_runs[0].utc, "2027-01-11T14:17:00Z");
+  assert.match(b.errors[0], /alias/);
+  assert.equal(c.timezone, "Europe/Berlin");
+  assert.match(c.dst.join(" "), /2027-03-28 02:30 doesn't exist.*03:00/);
+  assert.match(c.dst.join(" "), /2027-10-31 02:30 happens twice/);
+  assert.match(d.errors[0], /doesn't support @daily.*0 0 \* \* \*/);
+  assert.match(e.errors[0], /no "cron:"/);
+  assert.match(f.errors.join(" "), /every 2 minutes.*5 minutes/);
+  assert.match(h.warnings.join(" "), /Same schedule as line 4/);
+  assert.equal(r.ok, false);
+  const z = g({ cron: "0 9 * * *", now });
+  assert.match(z.schedules[0].warnings[0], /minute 0/);
+  assert.match(z.schedules[0].suggestion, /^([3-9]|1[1-4]) 9 \* \* \*$/);
+  assert.match(g({ cron: "0 9 * * *", timezone: "EST" }).schedules[0].errors[0], /IANA/);
+  assert.match(g({ cron: "5 9 * * 7" }).schedules[0].warnings.join(), /0-6/);
+  assert.match(g({ workflow: "\"10 4 * * *\"" }).summary, /1 schedule: no errors/);
+  assert.throws(() => g({ workflow: "name: x\non: push\n" }), /no schedule found/);
+  // over MCP and HTTP
+  const call = await worker.fetch(new Request("https://x/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "check_github_schedule", arguments: { workflow: wf } } }) }));
+  assert.equal((await call.json()).result.structuredContent.schedules.length, 7);
+  const api = await worker.fetch(new Request("https://x/api/github", { method: "POST", body: wf }));
+  assert.equal((await api.json()).schedules.length, 7);
+  const fd = new FormData(); fd.set("workflow", wf);
+  const page = await (await worker.fetch(new Request("https://x/github-actions-schedule-checker", { method: "POST", body: fd }))).text();
+  assert.match(page, /starts an alias/);
+  assert.match(await (await worker.fetch(new Request("https://x/github-actions-schedule-checker"))).text(), /GitHub Actions schedule checker/);
 });
 
 console.log(`\n${pass} passed`);
