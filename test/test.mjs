@@ -225,6 +225,8 @@ await t("github actions schedule checker", async () => {
     [["17 5 * * *", "Asia/Tokyo"], ["18 5 * * *", null], ["19 5 * * *", null]]);
   assert.throws(() => g({ workflow: "on: push\nenv:\n  cron: '0 0 * * *'\n" }), /no schedule found/);
   assert.match(g({ workflow: "on:\n  schedule:\n    - crons: '1 1 * * *'\n    - cron: '2 1 * * *'\n" }).problems[0], /unknown key "crons"/);
+  assert.deepEqual(flow(`on:\n  schedule:\n    [{cron: "17 5 * * *"}, {cron: "18 5 * * *"}]\n`), [["17 5 * * *", null], ["18 5 * * *", null]]);
+  assert.deepEqual(flow(`on:\n  schedule:\n    -\n      cron: "17 5 * * *"\n      timezone: "Asia/Tokyo"\n    -\n      cron: "18 5 * * *"\n`), [["17 5 * * *", "Asia/Tokyo"], ["18 5 * * *", null]]);
   // over MCP and HTTP
   const call = await worker.fetch(new Request("https://x/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "check_github_schedule", arguments: { workflow: wf } } }) }));
   assert.equal((await call.json()).result.structuredContent.schedules.length, 7);

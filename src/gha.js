@@ -107,6 +107,12 @@ export function extractSchedules(text) {
     const m = line.match(KEY);
     if (sched) {
       if (/\t/.test(line.match(/^[ \t]*/)[0])) problems.push(`Line ${i + 1}: indented with a tab. YAML doesn't allow tabs for indentation, so the workflow won't load.`);
+      if (/^\s*\[/.test(line)) { // flow list on the line after "schedule:"
+        const f = collectFlow(lines, i, line.indexOf("["));
+        try { flowSchedule(parseFlow(f.text), i + 1); } catch (e) { problems.push(`Line ${i + 1}: can't read this flow list (${e.message}).`); }
+        i = f.end; cur = null; continue;
+      }
+      if (/^\s*-\s*$/.test(line)) { cur = null; keyCol = -1; continue; } // "-" alone: the entry's keys follow on the next lines
       const fm = line.match(/^(\s*-\s*)\{/);
       if (fm) {
         const f = collectFlow(lines, i, fm[1].length);
@@ -203,7 +209,7 @@ function checkOne(cronV, tzV, now, count) {
   const f = expr.split(/\s+/);
   if (/(^|[,\-])7($|[,\-/])/.test(f[4])) r.warnings.push('Day-of-week 7: GitHub documents 0-6 (SUN-SAT). Use 0 or SUN for Sunday.');
   const gap = minGapMinutes(c);
-  if (gap != null && gap < 5) r.errors.push(`Fires every ${gap} minute${gap > 1 ? "s" : ""} at times, but GitHub's shortest interval is every 5 minutes, so you'll get fewer runs than this asks for. Use "*/5" or slower.`);
+  if (gap != null && gap < 5) r.errors.push(`Runs as often as every ${gap} minute${gap > 1 ? "s" : ""}, but GitHub's shortest interval is every 5 minutes, so you'll get fewer runs than this asks for. Use "*/5" or slower.`);
   // Minute 0 matters for hourly-or-slower schedules; "*/5" can't avoid :00 and isn't worse for it.
   if (c.min.set.has(0) && !/\//.test(f[0])) {
     const better = f[0] === "0" ? [oddMinute(expr), ...f.slice(1)].join(" ") : null;
@@ -258,7 +264,7 @@ export function checkGithubSchedule({ workflow, cron, timezone, now, count = 3 }
     else if (!items.length) {
       const one = text.trim().replace(/^["']|["']$/g, "");
       if (/^(\S+\s+){4}\S+$/.test(one) || /^@\w+$/.test(one)) items = [{ line: 1, cron: { value: one, quoted: true, line: 1 }, ...(timezone ? { timezone: { value: String(timezone), quoted: true, line: 1 } } : {}) }];
-      else throw new Error('no schedule found. Paste the workflow YAML (with "on: schedule: - cron: ..."), or pass a single cron line.');
+      else throw new Error('no schedule found (no on: → schedule: in this workflow, so it never runs on a timer). Paste the workflow YAML (with "on: schedule: - cron: ..."), or pass a single cron line.');
     }
   } else throw new Error('give "workflow" (the YAML text) or "cron" (one expression)');
   if (items.length > 30) { problems.push(`${items.length} schedule entries; checked the first 30.`); items = items.slice(0, 30); }
