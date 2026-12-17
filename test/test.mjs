@@ -258,6 +258,9 @@ await t("multi-line specials keep an exact gap for a year; */N day/week/month tr
   assert.equal(explain("0 0 */4 * *").fields.day_of_month.length, 8);
   assert.match(explain("0 0 */2 * 1,3").description, /Monday or Wednesday/);
   assert.doesNotMatch(explain("0 0 29-31/2 * *").warnings.join(), /every 2 days|day 29 in/);
+  assert.equal(explain("0 0 1/1 * *").warnings.length, 0);
+  assert.match(explain("0 0 1-31 * 1").warnings.join(), /runs every day/);
+  assert.match(explain("0 0 10/5 * *").warnings.join(), /not "every 5 days"/);
   assert.match(explain("0 0 5/10 * *").warnings.join(), /8 days, 9 days, 10 days and 11 days/);
 });
 

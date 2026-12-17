@@ -78,7 +78,8 @@ export function explain(expr) {
   if (!c.dom.star && !c.dow.star)
     warnings.push(`Both day-of-month (${f[2]}) and day-of-week (${f[4]}) are set, so standard cron runs when EITHER matches, not both. For "the first Monday", use day-of-week plus a date check inside the job.`);
   const doms = sorted(c.dom.set), mons = sorted(c.mon.set);
-  if (!c.dom.star) {
+  if (!c.dom.star && doms.length === 31 && c.dow.set.size < 7) warnings.push(`Day-of-month ${f[2]} covers every day, and because neither day field starts with *, cron runs when EITHER matches: this runs every day, not just on the listed weekdays. Use * for day-of-month.`);
+  if (!c.dom.star && doms.length < 31) {
     const never = mons.filter(m => doms.every(d => d > DAYS_IN[m - 1]));
     const short = mons.filter(m => doms.some(d => d > DAYS_IN[m - 1]) && !never.includes(m));
     if (never.length && c.dow.star) warnings.push(`Never runs in ${list(never.map(m => MON[m - 1]))}: ${never.length > 1 ? "those months don't" : "that month doesn't"} have day ${list(doms.filter(d => d > 28).map(String))}.`);
@@ -92,7 +93,7 @@ export function explain(expr) {
   }
   {
     const m = f[2].match(/^(\*|\d+|\d+-31)\/(\d+)$/), n = m && +m[2];
-    if (n > 1 && n <= 30 && mons.length === 12 && doms.length > 1 && doms[0] <= n && c.dow.set.size === 7) {
+    if (n > 1 && n <= 30 && mons.length === 12 && doms.length > 1 && doms[0] <= 2 * n && c.dow.set.size === 7) {
       const lens = [...new Set(mons.flatMap(mo => mo === 2 ? [28, 29] : [DAYS_IN[mo - 1]]))];
       const gaps = [...new Set(lens.filter(D => doms[0] <= D).map(D => D - Math.max(...doms.filter(d => d <= D)) + doms[0]))].sort((a, b) => a - b);
       if (gaps.some(g => g !== n)) warnings.push(`${f[2]} in day-of-month is not "every ${n} days": it restarts on the 1st of each month, so the gap from a month's last run to the next month's first run is ${list(gaps.map(g => g === 1 ? "1 day (two days in a row)" : g + " days"))}, depending on the month's length. For a true ${n}-day cycle, run daily and let the job check the day number (e.g. [ $(( $(date +\\%s) / 86400 \\% ${n} )) -eq 0 ] && job).`);
