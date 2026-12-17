@@ -11,7 +11,7 @@ const pad = n => String(n).padStart(2, "0");
 const sorted = set => [...set].sort((a, b) => a - b);
 
 // Collapse [1,2,3,5] into "1-3, 5" style runs, with a label function.
-function runs(vals, label = String, joiner = "–") {
+function runs(vals, label = String, joiner = "–", conj = " and ") {
   const out = [];
   for (let i = 0; i < vals.length; i++) {
     let j = i;
@@ -20,9 +20,9 @@ function runs(vals, label = String, joiner = "–") {
     else for (let k = i; k <= j; k++) out.push(label(vals[k]));
     i = j;
   }
-  return list(out);
+  return list(out, conj);
 }
-const list = a => (a.length <= 1 ? a.join("") : a.slice(0, -1).join(", ") + " and " + a[a.length - 1]);
+const list = (a, conj = " and ") => (a.length <= 1 ? a.join("") : a.slice(0, -1).join(", ") + conj + a[a.length - 1]);
 
 // Evenly spaced set → step (e.g. minutes 0,15,30,45 → 15), else null.
 function stepOf(vals, lo, hi) {
@@ -59,7 +59,10 @@ function dayPart(c) {
   // c.dom.star / c.dow.star decide OR vs AND (Vixie: "*/2" counts as star); what to SAY depends on the actual sets.
   const domAll = dom.length === 31, dowAll = dow.length === 7;
   if (!c.dom.star && !c.dow.star) parts.push(`${domTxt} OR ${dowTxt}`);
-  else if (!domAll && !dowAll) parts.push(`${domTxt}, but only if it's ${dowTxt.replace(/^on /, "a ").replace(/^a weekdays.*/, "a weekday").replace(/^a weekends/, "a weekend")}`);
+  else if (!domAll && !dowAll) {
+    const which = dow.join() === "1,2,3,4,5" ? "a weekday" : dow.join() === "0,6" ? "a Saturday or Sunday" : "a " + runs(dow, d => DOW[d], "–", " or ");
+    parts.push(`${domTxt}, but only if it's ${which}`);
+  }
   else if (!domAll) parts.push(domTxt);
   else if (!dowAll) parts.push(dowTxt);
   if (mon.length < 12) parts.push(`in ${runs(mon, x => MON[x - 1])}`);
@@ -79,7 +82,8 @@ export function explain(expr) {
     const never = mons.filter(m => doms.every(d => d > DAYS_IN[m - 1]));
     const short = mons.filter(m => doms.some(d => d > DAYS_IN[m - 1]) && !never.includes(m));
     if (never.length && c.dow.star) warnings.push(`Never runs in ${list(never.map(m => MON[m - 1]))}: ${never.length > 1 ? "those months don't" : "that month doesn't"} have day ${list(doms.filter(d => d > 28).map(String))}.`);
-    if (short.length && c.dow.star) warnings.push(`Days ${list(doms.filter(d => d > 28).map(String))} are skipped in shorter months (${list(short.map(m => MON[m - 1]))}).`);
+    const skips = doms.filter(d => d > 28).map(d => [d, mons.filter(m => d > DAYS_IN[m - 1] && !never.includes(m))]).filter(([, ms]) => ms.length);
+    if (skips.length && c.dow.star) warnings.push(`Skipped in shorter months: ${skips.map(([d, ms]) => `day ${d} in ${list(ms.map(m => MON[m - 1]))}`).join("; ")}.`);
     if (doms.includes(29) && mons.includes(2) && c.dow.star) warnings.push("Feb 29 only exists in leap years.");
   }
   for (const [i, name, hi] of [[0, "minute", 60], [1, "hour", 24]]) {
@@ -87,11 +91,11 @@ export function explain(expr) {
     if (m && +m[1] < hi && hi % +m[1] !== 0) warnings.push(`*/${m[1]} in the ${name} field restarts at 0 every ${name === "minute" ? "hour" : "day"}, so the gap around the wrap is shorter than ${m[1]} (${hi % +m[1]} ${name}s).`);
   }
   {
-    const m = f[2].match(/^\*\/(\d+)$/), n = m && +m[1];
-    if (n > 1 && n <= 30 && mons.length === 12) {
+    const m = f[2].match(/^(\*|\d+|\d+-31)\/(\d+)$/), n = m && +m[2];
+    if (n > 1 && n <= 30 && mons.length === 12 && doms.length > 1 && doms[0] <= n && c.dow.set.size === 7) {
       const lens = [...new Set(mons.flatMap(mo => mo === 2 ? [28, 29] : [DAYS_IN[mo - 1]]))];
-      const gaps = [...new Set(lens.map(D => D - Math.max(...doms.filter(d => d <= D)) + 1))].sort((a, b) => a - b);
-      if (gaps.some(g => g !== n)) warnings.push(`*/${n} in day-of-month is not "every ${n} days": it restarts on the 1st of each month, so the gap from a month's last run to the next 1st is ${list(gaps.map(g => g === 1 ? "1 day (two days in a row)" : g + " days"))}, depending on the month's length. For a true ${n}-day cycle, run daily and let the job check the day number (e.g. [ $(( $(date +\\%s) / 86400 \\% ${n} )) -eq 0 ] && job).`);
+      const gaps = [...new Set(lens.filter(D => doms[0] <= D).map(D => D - Math.max(...doms.filter(d => d <= D)) + doms[0]))].sort((a, b) => a - b);
+      if (gaps.some(g => g !== n)) warnings.push(`${f[2]} in day-of-month is not "every ${n} days": it restarts on the 1st of each month, so the gap from a month's last run to the next month's first run is ${list(gaps.map(g => g === 1 ? "1 day (two days in a row)" : g + " days"))}, depending on the month's length. For a true ${n}-day cycle, run daily and let the job check the day number (e.g. [ $(( $(date +\\%s) / 86400 \\% ${n} )) -eq 0 ] && job).`);
     }
     const w = f[4].match(/^\*\/(\d+)$/), k = w && +w[1];
     if (k > 1 && k < 7 && 7 % k !== 0) warnings.push(`*/${k} in day-of-week restarts every Sunday, so it's not "every ${k} days": ${runs(sorted(c.dow.set), d => DOW[d])}, then Sunday again right after Saturday.`);

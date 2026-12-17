@@ -103,7 +103,7 @@ export const SPECIAL = {
   },
   "every-other-day": {
     title: "every other day",
-    lede: "The usual answer, <code>0 0 */2 * *</code>, means \"days 1, 3, 5 … 31 of the month\", not every 48 hours. After the 31st it runs again on the 1st (two days in a row); after Feb 28 the gap is one day, after the 30th it's two. If you need a strict every-other-day rhythm, run daily and let the job decide.",
+    lede: "The usual answer, <code>0 0 */2 * *</code>, means \"days 1, 3, 5 … 31 of the month\", not every 48 hours. After the 31st it runs again on the 1st (two days in a row); after the 30th (or Feb 27 in a normal year) the gap is two days, after Feb 29 one. If you need a strict every-other-day rhythm, run daily and let the job decide.",
     rows: [
       ["crontab (Linux)", "0 0 * * * [ $(( $(date +\\%s) / 86400 \\% 2 )) -eq 0 ] && /path/to/job", "Days since 1970 (UTC), even ones only: a strict 48-hour rhythm across month ends. Use -eq 1 for the other half. Escape % in crontab."],
       ["crontab, if month ends don't matter", "0 0 */2 * *", "Odd days of the month. Fine for cleanup jobs; wrong for anything that must not run twice in a row."],
@@ -116,7 +116,7 @@ export const SPECIAL = {
   },
   "every-other-week": {
     title: "every other week (every 2 weeks)",
-    lede: "No cron dialect can count weeks. <code>0 9 * * 1/2</code> means Monday, Wednesday, Friday and Sunday (7 = Sunday); <code>0 9 1-7,15-21 * 1</code> fires on every day 1–7 and 15–21 <em>plus</em> every Monday (day-of-month and day-of-week are ORed). Run weekly and let the job check week parity.",
+    lede: "No cron dialect can count weeks. <code>0 9 * * */2</code> means Sunday, Tuesday, Thursday and Saturday; <code>0 9 1-7,15-21 * 1</code> fires on every day 1–7 and 15–21 <em>plus</em> every Monday (day-of-month and day-of-week are ORed). Run weekly and let the job check week parity.",
     rows: [
       ["crontab (Linux)", "0 9 * * 1 [ $(( $(date +\\%s) / 604800 \\% 2 )) -eq 0 ] && /path/to/job", "Weeks since 1970 (which started on a Thursday, but the parity is still a strict 14-day rhythm). Use -eq 1 for the other week. Avoid date +%V: ISO years with 53 weeks break the pattern."],
       ["systemd timer", "OnCalendar=Mon *-*-* 09:00:00 + the same check", "systemd has no week step either."],

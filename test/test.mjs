@@ -256,6 +256,9 @@ await t("multi-line specials keep an exact gap for a year; */N day/week/month tr
   assert.match(explain("0 0 * * */2").warnings.join(), /restarts every Sunday/);
   assert.match(explain("0 0 1 */5 *").warnings.join(), /2 months, not 5/);
   assert.equal(explain("0 0 */4 * *").fields.day_of_month.length, 8);
+  assert.match(explain("0 0 */2 * 1,3").description, /Monday or Wednesday/);
+  assert.doesNotMatch(explain("0 0 29-31/2 * *").warnings.join(), /every 2 days|day 29 in/);
+  assert.match(explain("0 0 5/10 * *").warnings.join(), /8 days, 9 days, 10 days and 11 days/);
 });
 
 console.log(`\n${pass} passed`);
