@@ -3,7 +3,7 @@
 [![cron-mcp MCP connector](https://glama.ai/mcp/connectors/dev.unitwakes/cron/badges/score.svg)](https://glama.ai/mcp/connectors/dev.unitwakes/cron) [![mcptry](https://mcptry.com/badge/dev.unitwakes/cron)](https://mcptry.com/servers/dev.unitwakes/cron)
 
 **What does this cron expression mean, and when will it actually run?** A public MCP server, JSON API and web page
-that explains 5-field cron expressions in plain English and lists their next runs in any time zone, exactly, including
+that explains cron expressions (crontab, AWS EventBridge, Quartz, Spring, Cloudflare) in plain English and lists their next runs in any time zone, exactly, including
 daylight-saving changes.
 
 Try it: **https://cron.unitwakes.dev/** · MCP endpoint: `https://cron.unitwakes.dev/mcp` (no key, no sign-up)
@@ -54,7 +54,17 @@ The warnings `explain_cron` gives:
 
 Standard Vixie cron: `minute hour day-of-month month day-of-week`, with `*`, lists `1,15`, ranges `1-5`, steps `*/15` and
 `10-50/10`, names `jan`–`dec` and `sun`–`sat`, and the macros `@hourly @daily @midnight @weekly @monthly @yearly @annually`.
-No seconds field, no `L`/`W`/`#` (Quartz) extensions.
+`explain_cron` and `next_runs` (and `/api/explain`, `/api/next`) also read other dialects, auto-detected or forced with `dialect`:
+
+| dialect | format | weekdays | notes |
+|---|---|---|---|
+| `aws` | `cron(min hour dom mon dow year)` | 1-7 = Sun-Sat | exactly one day field must be `?` |
+| `quartz` | `sec min hour dom mon dow [year]` (7 fields, or 6 with `?`) | 1-7 = Sun-Sat | exactly one day field must be `?` |
+| `spring` | `sec min hour dom mon dow` (6 fields) | 0-7, 1 = Monday | day-of-month AND day-of-week must both match |
+| `cloudflare` | 5 fields | 1-7 = Sun-Sat | UTC |
+
+Extensions in any of them: `L`, `L-3`, `LW`, `15W` (nearest weekday) in day-of-month; `5L` (last Friday), `MON#2` (second Monday)
+in day-of-week. `convert_cron`, `cron_to_utc` and `check_github_schedule` take standard 5-field cron only.
 
 ## JSON API
 
