@@ -6,7 +6,7 @@
 //   - UTC unless `timezone:` (IANA name) is set; a run in a DST-skipped hour advances to the next valid time
 //   - delays at high load, worst at the start of every hour; queued runs may be dropped
 //   - only the default branch; public repos: disabled after 60 days without repository activity
-import { parseCron, nextCron, validTz } from "./cron.js";
+import { parseCron, nextCron, validTz, hasExtensions } from "./cron.js";
 import { explain, nextRuns } from "./explain.js";
 import { periods } from "./utc.js";
 
@@ -204,6 +204,7 @@ function checkOne(cronV, tzV, now, count) {
   if (/[^\x20-\x7e]/.test(expr)) { r.errors.push("Contains a non-ASCII character (e.g. a non-breaking space or a smart quote). Retype it with plain spaces."); return r; }
   let c, x;
   try { c = parseCron(expr); x = explain(expr); } catch (e) { r.errors.push(`Invalid cron: ${e.message}.`); return r; }
+  if (hasExtensions(c) || /\?/.test(expr)) { r.errors.push("GitHub Actions uses POSIX cron: L, W, # and ? aren't supported, so the workflow won't schedule. Write the five standard fields (for \"last day\" or \"first Monday\", run more often and check the date in the first step)."); return r; }
   r.description = x.description;
   r.warnings.push(...x.warnings.filter(w => !/^Day-of-week 7/.test(w)));
   const f = expr.split(/\s+/);

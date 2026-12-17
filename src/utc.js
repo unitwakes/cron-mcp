@@ -2,7 +2,7 @@
 // (Cloudflare Workers, Vercel, EventBridge rules, a server whose crontab runs in UTC).
 // With DST the UTC line changes twice a year, so we return one set of lines per offset period,
 // plus an all-year option: fire at every candidate UTC time and let a one-line guard drop the wrong ones.
-import { parseCron, tzOffset, validTz } from "./cron.js";
+import { hasExtensions, parseCron, tzOffset, validTz } from "./cron.js";
 import { render, convert } from "./convert.js";
 import { explain } from "./explain.js";
 
@@ -76,6 +76,7 @@ function shift(c, off) {
 export function toUtc(expr, tz, { after } = {}) {
   if (!tz || !validTz(tz)) throw new Error(`unknown time zone "${tz}" (use an IANA name like America/New_York)`);
   const raw = String(expr || "").trim(), c = parseCron(raw);
+  if (hasExtensions(c)) throw new Error("this tool works on standard 5-field cron; L, W and # (Quartz/AWS/Cloudflare extensions) have no plain-cron equivalent. explain_cron and next_runs read them");
   const from = Math.floor((after ? Date.parse(after) : Date.now()) / 60000) * 60;
   if (!Number.isFinite(from)) throw new Error(`bad "after" time "${after}"`);
   const ps = periods(tz, from), notes = [];

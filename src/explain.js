@@ -1,6 +1,16 @@
 // Explain a 5-field cron expression in English and list its next runs in any IANA time zone,
 // handling DST gaps (a local time that doesn't exist) and overlaps (a local time that happens twice).
-import { parseCron, nextCron, tzOffset, validTz } from "./cron.js";
+import { parseCron, nextCron, tzOffset, validTz, hasExtensions } from "./cron.js";
+import { normalize } from "./dialect.js";
+
+// Parse any supported dialect into the engine's form (+ years, Spring AND rule).
+export function parseAny(expr, dialect) {
+  const n = normalize(expr, dialect);
+  const c = parseCron(n.cron5);
+  if (n.years) c.years = n.years;
+  if (n.andDays) c.and = true;
+  return { c, n };
+}
 
 const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const DOW = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -53,14 +63,22 @@ function timePart(c) {
 function dayPart(c) {
   const dom = sorted(c.dom.set), mon = sorted(c.mon.set), dow = sorted(c.dow.set);
   const parts = [];
-  const domTxt = `on day${dom.length > 1 ? "s" : ""} ${runs(dom)} of the month`;
-  const dowTxt = dow.length === 5 && dow.join() === "1,2,3,4,5" ? "on weekdays (Monday–Friday)"
-    : dow.length === 2 && dow.join() === "0,6" ? "on weekends" : `on ${runs(dow, d => DOW[d])}`;
+  const ORD = ["", "first", "second", "third", "fourth", "fifth"];
+  const spTxt = x => x.kind === "L" ? "the last day of the month" : x.kind === "L-" ? `${x.n} day${x.n === 1 ? "" : "s"} before the last day of the month`
+    : x.kind === "LW" ? "the last weekday (Monday–Friday) of the month" : x.kind === "W" ? `the weekday (Monday–Friday) nearest day ${x.n} of the month`
+    : x.kind === "dL" ? `the last ${DOW[x.w]} of the month` : `the ${ORD[x.k]} ${DOW[x.w]} of the month`;
+  const domParts = [...(dom.length ? [`day${dom.length > 1 ? "s" : ""} ${runs(dom)} of the month`] : []), ...c.dom.specials.map(spTxt)];
+  const domTxt = `on ${list(domParts, " and on ")}`;
+  const dowSp = c.dow.specials.map(spTxt);
+  const dowTxt0 = dow.length === 5 && dow.join() === "1,2,3,4,5" ? "on weekdays (Monday–Friday)"
+    : dow.length === 2 && dow.join() === "0,6" ? "on weekends" : dow.length ? `on ${runs(dow, d => DOW[d])}` : "";
+  const dowTxt = [dowTxt0, ...dowSp.map(t => "on " + t)].filter(Boolean).join(" and ");
   // c.dom.star / c.dow.star decide OR vs AND (Vixie: "*/2" counts as star); what to SAY depends on the actual sets.
   const domAll = dom.length === 31, dowAll = dow.length === 7;
-  if (!c.dom.star && !c.dow.star) parts.push(`${domTxt} OR ${dowTxt}`);
+  if (!c.and && !c.dom.star && !c.dow.star) parts.push(`${domTxt} OR ${dowTxt}`);
   else if (!domAll && !dowAll) {
-    const which = dow.join() === "1,2,3,4,5" ? "a weekday" : dow.join() === "0,6" ? "a Saturday or Sunday" : "a " + runs(dow, d => DOW[d], "–", " or ");
+    const which = dowSp.length ? (dow.length ? "a " + runs(dow, d => DOW[d], "–", " or ") + " or " : "") + dowSp.join(" or ")
+      : dow.join() === "1,2,3,4,5" ? "a weekday" : dow.join() === "0,6" ? "a Saturday or Sunday" : "a " + runs(dow, d => DOW[d], "–", " or ");
     parts.push(`${domTxt}, but only if it's ${which}`);
   }
   else if (!domAll) parts.push(domTxt);
@@ -69,17 +87,19 @@ function dayPart(c) {
   return parts.join(", ");
 }
 
-export function explain(expr) {
+export function explain(expr, { dialect } = {}) {
   const raw = String(expr || "").trim();
-  const norm = MACROS[raw.toLowerCase()] || raw.replace(/\s+/g, " ");
-  const c = parseCron(raw); // throws with a readable message
+  const { c, n } = parseAny(raw, dialect); // throws with a readable message
+  const norm = MACROS[n.cron5.toLowerCase()] || n.cron5.replace(/\s+/g, " ");
   const f = norm.split(" ");
-  const warnings = [];
-  if (!c.dom.star && !c.dow.star)
+  const warnings = [...n.warnings];
+  if (hasExtensions(c) && n.dialect === "cron") warnings.push("L, W and # are extensions: Cloudflare, Quartz, Spring and AWS accept them; standard crontab (cronie, Vixie), GitHub Actions and Kubernetes reject them.");
+  if (hasExtensions(c) && n.dialect === "cron" && /\d/.test(f[4])) warnings.push(`Weekday numbers read as standard cron (0 = Sunday). Cloudflare numbers them 1-7 from Sunday, so there "${f[4]}" means something else: pass dialect "cloudflare", or use names (MON, FRI).`);
+  if (!c.and && !c.dom.star && !c.dow.star)
     warnings.push(`Both day-of-month (${f[2]}) and day-of-week (${f[4]}) are set, so standard cron runs when EITHER matches, not both. For "the first Monday", use day-of-week plus a date check inside the job.`);
   const doms = sorted(c.dom.set), mons = sorted(c.mon.set);
-  if (!c.dom.star && doms.length === 31 && c.dow.set.size < 7) warnings.push(`Day-of-month ${f[2]} covers every day, and because neither day field starts with *, cron runs when EITHER matches: this runs every day, not just on the listed weekdays. Use * for day-of-month.`);
-  if (!c.dom.star && doms.length < 31) {
+  if (!c.and && !c.dom.star && doms.length === 31 && (c.dow.set.size < 7 || c.dow.specials.length)) warnings.push(`Day-of-month ${f[2]} covers every day, and because neither day field starts with *, cron runs when EITHER matches: this runs every day, not just on the listed weekdays. Use * for day-of-month.`);
+  if (!c.dom.star && doms.length && doms.length < 31) {
     const never = mons.filter(m => doms.every(d => d > DAYS_IN[m - 1]));
     const short = mons.filter(m => doms.some(d => d > DAYS_IN[m - 1]) && !never.includes(m));
     if (never.length && c.dow.star) warnings.push(`Never runs in ${list(never.map(m => MON[m - 1]))}: ${never.length > 1 ? "those months don't" : "that month doesn't"} have day ${list(doms.filter(d => d > 28).map(String))}.`);
@@ -110,16 +130,24 @@ export function explain(expr) {
   if (/(^|[,\-\s])7($|[,\-])/.test(f[4])) warnings.push("Day-of-week 7 means Sunday (same as 0).");
   if (c.min.set.size === 60 && c.hour.set.size < 24 && f[0] === "*") warnings.push(`Minute is "*", so this runs every minute during the listed hours, ${c.hour.set.size * 60} times a day. If you meant once, set the minute (e.g. "0 ${f.slice(1).join(" ")}").`);
   const day = dayPart(c);
-  return {
+  let description = timePart(c) + (day ? ", " + day : day);
+  if (n.seconds) description = description.replace(/^at /i, `at second${n.seconds.length > 1 ? "s" : ""} ${runs(n.seconds)} past `).replace(/^every /i, `at second${n.seconds.length > 1 ? "s" : ""} ${runs(n.seconds)} of every `);
+  if (n.years) description += `, only in ${runs([...n.years].sort((a, b) => a - b))}`;
+  const out = {
     expression: raw,
+    ...(n.dialect !== "cron" ? { dialect: n.dialect, read_as: n.label } : {}),
     normalized: norm,
-    description: (timePart(c) + (day ? ", " + day : day)).replace(/^./, s => s.toUpperCase()) + ".",
+    description: description.replace(/^./, s => s.toUpperCase()) + ".",
     fields: {
       minute: sorted(c.min.set), hour: sorted(c.hour.set), day_of_month: doms.length === 31 ? "*" : doms,
       month: c.mon.set.size === 12 ? "*" : mons, day_of_week: c.dow.set.size === 7 ? "*" : sorted(c.dow.set),
+      ...(n.seconds ? { second: n.seconds } : {}), ...(n.years ? { year: [...n.years].sort((a, b) => a - b) } : {}),
+      ...(hasExtensions(c) ? { special: [...c.dom.specials, ...c.dow.specials].map(x => x.kind === "#" ? `${x.w}#${x.k}` : x.kind === "dL" ? `${x.w}L` : x.kind === "L-" ? `L-${x.n}` : x.kind === "W" ? `${x.n}W` : x.kind) } : {}),
     },
     warnings,
   };
+  if (n.dialect !== "cron") out.normalized_note = "normalized = the same days and times as 5-field cron, weekdays 0 = Sunday (seconds and years dropped)";
+  return out;
 }
 
 const iso = t => new Date(t * 1000).toISOString().replace(".000Z", "Z");
@@ -136,10 +164,10 @@ function instantsFor(local, tz) {
   return [...offs].map(o => local - o).filter(t => tzOffset(tz, t) === local - t).sort((a, b) => a - b);
 }
 
-export function nextRuns(expr, { tz = "UTC", count = 5, after } = {}) {
+export function nextRuns(expr, { tz = "UTC", count = 5, after, dialect } = {}) {
   tz = tz || "UTC";
   if (!validTz(tz)) throw new Error(`unknown time zone "${tz}" (use an IANA name like Europe/Berlin or America/New_York)`);
-  const c = parseCron(String(expr || ""));
+  const { c } = parseAny(String(expr || ""), dialect);
   count = Math.min(Math.max(parseInt(count, 10) || 5, 1), 100);
   let start = after ? Math.floor(Date.parse(after) / 1000) : Math.floor(Date.now() / 1000);
   if (!Number.isFinite(start)) throw new Error(`can't parse "after" (${after}); use ISO 8601 like 2027-03-28T00:00:00Z`);

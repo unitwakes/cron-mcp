@@ -220,8 +220,8 @@ export function conversionTable(expr) {
 ${x.notes.map(n => `<p class="dim">${esc(n)}</p>`).join("")}`;
 }
 
-export function runsBlock(expr, tz = "UTC", count = 6) {
-  const n = nextRuns(expr, { tz, count });
+export function runsBlock(expr, tz = "UTC", count = 6, dialect) {
+  const n = nextRuns(expr, { tz, count, dialect });
   if (n.never) return `<p class="warn">⚠ ${esc(n.never)}</p>`;
   return `<table class="mono"><tr><th>${tz === "UTC" ? "UTC" : `local (${esc(tz)})`}</th>${tz === "UTC" ? "" : "<th>UTC</th>"}<th></th></tr>${n.runs.map(r => `<tr><td>${esc(tz === "UTC" ? r.utc.replace("T", " ").replace(":00Z", "") : r.local)}</td>${tz === "UTC" ? "" : `<td>${esc(r.utc)}</td>`}<td>${r.weekday}</td></tr>`).join("")}</table>
 ${(n.dst_notes || []).map(w => `<p class="warn">⏰ ${esc(w)}</p>`).join("")}${n.interval ? `<p class="dim">Interval: ${esc(n.interval)}</p>` : ""}`;

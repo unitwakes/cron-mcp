@@ -2,7 +2,7 @@
 // systemd OnCalendar, AWS EventBridge cron(), Quartz (Java), Spring @Scheduled. Plus per-platform gotchas.
 // The tricky part is day-of-month + day-of-week: standard cron ORs them when both are restricted,
 // systemd ANDs them, and EventBridge/Quartz don't allow both at all. In that case we emit two schedules.
-import { parseCron } from "./cron.js";
+import { hasExtensions, parseCron } from "./cron.js";
 import { explain } from "./explain.js";
 
 const MACROS = { "@hourly": "0 * * * *", "@daily": "0 0 * * *", "@midnight": "0 0 * * *", "@weekly": "0 0 * * 0", "@monthly": "0 0 1 * *", "@yearly": "0 0 1 1 *", "@annually": "0 0 1 1 *" };
@@ -60,6 +60,7 @@ export function convert(expr) {
   const raw = String(expr || "").trim();
   const norm = MACROS[raw.toLowerCase()] || raw.replace(/\s+/g, " ");
   const c = parseCron(raw);
+  if (hasExtensions(c)) throw new Error("this tool works on standard 5-field cron; L, W and # (Quartz/AWS/Cloudflare extensions) have no plain-cron equivalent. explain_cron and next_runs read them");
   const rules = dayRules(c);
   const split = rules.length > 1;
   const notes = [];

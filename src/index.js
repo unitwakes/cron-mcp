@@ -8,7 +8,7 @@ import { checkGithubSchedule } from "./gha.js";
 import { ghaPage, GHA_PATH } from "./ghapage.js";
 import { layout, utcPage, schedulePage, sitemap, commonList, conversionTable, runsBlock, esc, SITE, COMMON } from "./pages.js";
 
-const VERSION = "1.3.1";
+const VERSION = "1.4.0";
 const INDEXNOW_KEY = "bd72463115d224cfab92fa142619b144";
 const VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const REPO = "https://github.com/unitwakes/cron-mcp";
@@ -18,8 +18,8 @@ const TOOLS = [
   {
     name: "explain_cron",
     title: "Explain a cron expression",
-    description: "Validate a 5-field cron expression (minute hour day-of-month month day-of-week, or @daily/@hourly/...) and describe it in plain English, with the expanded field values and warnings about common mistakes: day-of-month OR day-of-week semantics, days that don't exist in some months, uneven */N steps, '*' in the minute field. Invalid expressions return an error saying what's wrong.",
-    inputSchema: { type: "object", properties: { expression: { type: "string", description: "e.g. '0 3 * * mon-fri' or '@weekly'" } }, required: ["expression"] },
+    description: "Validate a cron expression (standard 5-field or @daily/..., plus AWS EventBridge cron(), Quartz and Spring 6/7-field with seconds/years, and the L, W, # extensions) and describe it in plain English, with the expanded field values and warnings about common mistakes: day-of-month OR day-of-week semantics, days that don't exist in some months, uneven */N steps, '*' in the minute field. Invalid expressions return an error saying what's wrong.",
+    inputSchema: { type: "object", properties: { expression: { type: "string", description: "e.g. '0 3 * * mon-fri', '@weekly', 'cron(0 9 ? * MON-FRI *)' or '0 0 12 ? * WED'" }, dialect: { type: "string", enum: ["cron", "cloudflare", "aws", "quartz", "spring"], description: "Optional. Auto-detected: cron(...) = AWS EventBridge, 7 fields = Quartz, 6 fields = Spring (Quartz if it has ?), 5 fields = standard cron. Set 'cloudflare' for Cloudflare cron triggers (weekdays 1-7 = Sunday-Saturday) or to force Quartz vs Spring weekday numbering." } }, required: ["expression"] },
     annotations: { readOnlyHint: true, openWorldHint: false, idempotentHint: true },
   },
   {
@@ -33,6 +33,7 @@ const TOOLS = [
         tz: { type: "string", description: "IANA time zone the schedule is written in, e.g. 'America/New_York'. Default UTC (most servers run cron in UTC)." },
         count: { type: "integer", description: "How many runs (default 5, max 100)." },
         after: { type: "string", description: "ISO 8601 start time (default now), e.g. '2027-03-27T00:00:00Z'." },
+        dialect: { type: "string", enum: ["cron", "cloudflare", "aws", "quartz", "spring"], description: "Optional, auto-detected (see explain_cron)." },
       },
       required: ["expression"],
     },
@@ -77,7 +78,7 @@ const TOOLS = [
   },
 ];
 
-const INSTRUCTIONS = "Use explain_cron to check what a cron expression really means before giving it to a user, next_runs to get exact fire times (time zones and DST included) instead of computing them yourself, convert_cron when the schedule is going into systemd, EventBridge, Quartz, Spring or Cloudflare, cron_to_utc when someone wants a local time (\"9 AM New York\") on a UTC-only scheduler, and check_github_schedule for GitHub Actions workflows. Expressions use standard 5-field Vixie cron syntax.";
+const INSTRUCTIONS = "Use explain_cron to check what a cron expression really means before giving it to a user, next_runs to get exact fire times (time zones and DST included) instead of computing them yourself, convert_cron when the schedule is going into systemd, EventBridge, Quartz, Spring or Cloudflare, cron_to_utc when someone wants a local time (\"9 AM New York\") on a UTC-only scheduler, and check_github_schedule for GitHub Actions workflows. explain_cron and next_runs also read AWS cron(), Quartz and Spring expressions and L/W/#; the other tools take standard 5-field Vixie cron.";
 
 const result = obj => ({ content: [{ type: "text", text: JSON.stringify(obj, null, 2) }], structuredContent: obj });
 const toolError = msg => ({ content: [{ type: "text", text: msg }], isError: true });
@@ -89,11 +90,11 @@ function callTool(name, a) {
       return result(checkGithubSchedule({ workflow: a.workflow, cron: a.cron, timezone: a.timezone, count: a.count }));
     }
     if (typeof a.expression !== "string") return toolError(`Missing "expression" (a string like "0 9 * * 1-5"). Got arguments: ${Object.keys(a).join(", ") || "none"}.`);
-    if (name === "explain_cron") return result(explain(a.expression));
+    if (name === "explain_cron") return result(explain(a.expression, { dialect: a.dialect }));
     if (name === "convert_cron") return result(convert(a.expression));
     if (name === "cron_to_utc") return result(toUtc(a.expression, a.tz, { after: a.after }));
     if (name === "next_runs") {
-      const r = nextRuns(a.expression, { tz: a.tz, count: a.count, after: a.after });
+      const r = nextRuns(a.expression, { tz: a.tz, count: a.count, after: a.after, dialect: a.dialect });
       return result({ ...r, runs: r.runs.map(({ unix, ...x }) => x) });
     }
   } catch (e) { return toolError(`Invalid input: ${e.message}`); }
@@ -140,14 +141,18 @@ function page(url) {
   const custom = url.searchParams.has("s") || url.searchParams.has("tz");
   let body, desc = "";
   try {
-    const x = explain(expr);
+    const dialect = url.searchParams.get("dialect") || undefined;
+    const x = explain(expr, { dialect });
     desc = x.description;
-    body = `<p class="desc">${esc(x.description)}</p>
+    let conv = "";
+    const src = x.read_as && !x.fields.second && !x.fields.year ? x.normalized : expr;
+    try { conv = conversionTable(src); } catch (e) { conv = `<p class="dim">${x.read_as ? "Seconds and years have no equivalent in 5-field cron, so there's no conversion table for this one." : esc(e.message) + "."}${/[LW#]/.test(src) ? ' See <a href="/last-day-of-the-month">last day of the month</a>, <a href="/first-monday-of-the-month">first Monday</a> and <a href="/last-friday-of-the-month">last Friday</a> for how each system does it.' : ""}</p>`; }
+    body = `${x.read_as ? `<p class="dim">Read as: <strong>${esc(x.read_as)}</strong>. Same days and times in standard cron: <code>${esc(x.normalized)}</code></p>` : ""}<p class="desc">${esc(x.description)}</p>
 ${x.warnings.map(w => `<p class="warn">⚠ ${esc(w)}</p>`).join("")}
 <h2>Next runs</h2>
-${runsBlock(expr, tz, 8)}
+${runsBlock(expr, tz, 8, dialect)}
 <h2>The same schedule elsewhere</h2>
-${conversionTable(expr)}`;
+${conv}`;
   } catch (e) { body = `<p class="warn">✗ ${esc(e.message)}</p>`; }
   const known = COMMON.find(c => c[2] === expr.trim());
   return layout({
@@ -156,6 +161,7 @@ ${conversionTable(expr)}`;
     path: known && tz === "UTC" ? `/${known[0]}` : "/",
     body: `<h1>What does this cron expression mean?</h1>
 <form><input name="s" value="${esc(expr)}" aria-label="cron expression"> <input name="tz" value="${esc(tz)}" aria-label="time zone" size="16"> <button>Explain</button></form>
+<p class="dim">Standard cron, <code>@daily</code>, AWS <code>cron(0 9 ? * MON-FRI *)</code>, Quartz <code>0 0 12 ? * WED</code>, Spring <code>0 */30 * * * *</code>, and L / W / # all work.</p>
 ${body}
 <p>Scheduler only speaks UTC (Cloudflare, Vercel, EventBridge rules)? <a href="/utc?s=${encodeURIComponent(expr)}&amp;tz=${encodeURIComponent(tz === "UTC" ? "America/New_York" : tz)}">Convert this schedule from local time to UTC</a>, DST included. In a GitHub Actions workflow? <a href="/github-actions-schedule-checker">Check the whole schedule</a>.</p>
 <h2 id="common">Common schedules</h2>
@@ -206,8 +212,9 @@ export default {
     if (url.pathname === "/api/explain" || url.pathname === "/api/next") {
       try {
         const s = url.searchParams.get("s") || "";
-        if (url.pathname === "/api/explain") return json(explain(s));
-        const r = nextRuns(s, { tz: url.searchParams.get("tz") || "UTC", count: url.searchParams.get("n") || 5, after: url.searchParams.get("after") || undefined });
+        const dialect = url.searchParams.get("dialect") || undefined;
+        if (url.pathname === "/api/explain") return json(explain(s, { dialect }));
+        const r = nextRuns(s, { tz: url.searchParams.get("tz") || "UTC", count: url.searchParams.get("n") || 5, after: url.searchParams.get("after") || undefined, dialect });
         return json({ ...r, runs: r.runs.map(({ unix, ...x }) => x) });
       } catch (e) { return json({ error: e.message }, 400); }
     }

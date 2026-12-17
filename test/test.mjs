@@ -264,4 +264,42 @@ await t("multi-line specials keep an exact gap for a year; */N day/week/month tr
   assert.match(explain("0 0 5/10 * *").warnings.join(), /8 days, 9 days, 10 days and 11 days/);
 });
 
+await t("dialects: AWS, Quartz, Spring, Cloudflare, L/W/#", () => {
+  const d = (e, o) => explain(e, o);
+  assert.equal(d("cron(0 9 ? * MON-FRI *)").dialect, "aws");
+  assert.match(d("cron(0 17 ? * 6L *)").description, /last Friday/);
+  assert.match(d("cron(15 10 ? * 2#1 2027)").description, /first Monday.*2027/);
+  assert.match(d("cron(0 9 * * 2 *)").warnings.join(), /exactly one/);
+  assert.equal(d("0 0 12 ? * WED").dialect, "quartz");
+  assert.match(d("0 0 9 ? * 1").description, /Sunday/);
+  assert.match(d("0 0 9 ? * 1", { dialect: "spring" }).description, /Monday/);
+  assert.equal(d("0 0 9 * * 1-5").dialect, "spring");
+  assert.match(d("0 0 9 * * 1-5").description, /weekdays/);
+  assert.match(d("0 0 9 * * 7").description, /Sunday/);
+  assert.match(d("0 30 9 L * ? 2027-2028").description, /last day.*2027 and 2028/);
+  assert.match(d("*/30 * * * * *").description, /seconds 0 and 30/);
+  assert.match(d("0 9 * * 2#1", { dialect: "cloudflare" }).description, /first Monday/);
+  assert.match(d("0 9 * * 1#1").warnings.join(), /Cloudflare numbers them/);
+  assert.throws(() => d("rate(5 minutes)"), /rate expression/);
+  assert.throws(() => d("cron(0 9 ? * 8 *)"), /1-7/);
+  assert.throws(() => d("0 9 * * *", { dialect: "bogus" }), /unknown dialect/);
+  // Spring ANDs the day fields; standard cron ORs them
+  const sp = nextRuns("0 0 9 13 * FRI", { count: 3, after: "2027-01-01T00:00:00Z" }).runs.map(r => r.utc.slice(0, 10));
+  assert.deepEqual(sp, ["2027-08-13", "2028-10-13", "2029-04-13"]);
+  assert.equal(nextRuns("0 9 13 * 5", { count: 2, after: "2027-01-01T00:00:00Z" }).runs[0].utc.slice(0, 10), "2027-01-01");
+  // extensions: brute-force against plain date logic for 2 years
+  const days = e => { const out = []; let x = Date.UTC(2027, 0, 1) / 1000 - 60; const c = parseCron(e);
+    while ((x = nextCron(c, x)) && x < Date.UTC(2029, 0, 1) / 1000) out.push(new Date(x * 1000)); return out; };
+  const ld = dt => new Date(Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth() + 1, 0)).getUTCDate();
+  assert.equal(days("0 0 L * *").length, 24); assert.ok(days("0 0 L * *").every(x => x.getUTCDate() === ld(x)));
+  assert.ok(days("0 0 L-3 * *").every(x => x.getUTCDate() === ld(x) - 3));
+  assert.ok(days("0 0 * * 5L").every(x => x.getUTCDay() === 5 && x.getUTCDate() > ld(x) - 7)); assert.equal(days("0 0 * * 5L").length, 24);
+  assert.ok(days("0 0 * * 1#3").every(x => x.getUTCDay() === 1 && x.getUTCDate() >= 15 && x.getUTCDate() <= 21));
+  const w = days("0 0 LW * *"); assert.equal(w.length, 24); assert.ok(w.every(x => x.getUTCDay() >= 1 && x.getUTCDay() <= 5 && x.getUTCDate() > ld(x) - 3));
+  const n1 = days("0 0 1W * *"); assert.ok(n1.every(x => x.getUTCDay() >= 1 && x.getUTCDay() <= 5 && x.getUTCDate() <= 3 && x.getUTCMonth() === new Date(x).getUTCMonth()));
+  assert.equal(days("0 0 31W * *").length, 14); // only months with 31 days
+  // other tools refuse extensions clearly
+  assert.throws(() => convert("0 9 L * *"), /standard 5-field/);
+});
+
 console.log(`\n${pass} passed`);
