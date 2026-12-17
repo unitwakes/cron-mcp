@@ -194,7 +194,7 @@ export function layout({ title, desc, path, body }) {
 <meta name="description" content="${esc(desc)}">
 <meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(desc)}"><meta property="og:url" content="${SITE}${path}">
 <style>${CSS}</style>
-${path === "/" ? "" : `<nav><a href="/">cron.unitwakes.dev</a> · <a href="/#common">common schedules</a> · <a href="/utc">local time → UTC</a> · <a href="/github-actions-schedule-checker">GitHub Actions checker</a></nav>`}
+${path === "/" ? "" : `<nav><a href="/">cron.unitwakes.dev</a> · <a href="/#common">common schedules</a> · <a href="/utc">local time → UTC</a> · <a href="/github-actions-schedule-checker">GitHub Actions checker</a> · <a href="/aws-eventbridge-cron">AWS</a> · <a href="/quartz-cron">Quartz</a> · <a href="/spring-cron">Spring</a> · <a href="/cloudflare-cron-triggers">Cloudflare</a></nav>`}
 ${body}
 <h2>For AI agents</h2>
 <p>Everything here is also a public MCP server (no key): <code>https://cron.unitwakes.dev/mcp</code>, tools <code>explain_cron</code>, <code>next_runs</code>, <code>convert_cron</code>, <code>cron_to_utc</code> and <code>check_github_schedule</code>.</p>
@@ -275,7 +275,7 @@ ${commonList(slug)}`,
 }
 
 export function sitemap() {
-  const urls = ["/", "/github-actions-schedule-checker", ...Object.keys(UTC_PAGES), ...COMMON.map(c => "/" + c[0]), ...Object.keys(SPECIAL).map(s => "/" + s)];
+  const urls = ["/", "/github-actions-schedule-checker", "/aws-eventbridge-cron", "/quartz-cron", "/spring-cron", "/cloudflare-cron-triggers", ...Object.keys(UTC_PAGES), ...COMMON.map(c => "/" + c[0]), ...Object.keys(SPECIAL).map(s => "/" + s)];
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map(u => `<url><loc>${SITE}${u}</loc></url>`).join("\n")}\n</urlset>\n`;
 }
 

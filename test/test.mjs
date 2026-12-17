@@ -4,6 +4,7 @@ import worker from "../src/index.js";
 import { explain, nextRuns } from "../src/explain.js";
 import { convert } from "../src/convert.js";
 import { COMMON, SPECIAL } from "../src/pages.js";
+import { DIALECT_PAGES, dialectPage } from "../src/dialectpages.js";
 import { execFileSync } from "node:child_process";
 import { parseCron, nextCron } from "../src/cron.js";
 let pass = 0;
@@ -139,7 +140,7 @@ await t("schedule pages, sitemap, robots", async () => {
   for (const slug of Object.keys(SPECIAL)) assert.equal((await get("/" + slug)).status, 200, slug);
   assert.equal((await get("/nope-nope")).status, 404);
   const sm = await (await get("/sitemap.xml")).text();
-  assert.equal((sm.match(/<loc>/g) || []).length, 6 + COMMON.length + Object.keys(SPECIAL).length);
+  assert.equal((sm.match(/<loc>/g) || []).length, 10 + COMMON.length + Object.keys(SPECIAL).length);
   assert.match(await (await get("/robots.txt")).text(), /Sitemap:/);
   assert.equal((await (await get("/api/convert?s=@daily")).json()).systemd.OnCalendar[0], "*-*-* 00:00:00");
   assert.equal(new Set(COMMON.map(c => c[0])).size, COMMON.length);
@@ -300,6 +301,8 @@ await t("dialects: AWS, Quartz, Spring, Cloudflare, L/W/#", () => {
   assert.equal(days("0 0 31W * *").length, 14); // only months with 31 days
   // other tools refuse extensions clearly
   assert.throws(() => convert("0 9 L * *"), /standard 5-field/);
+  assert.match(d("cron(0 9 ? * L *)").description, /Saturday/);
+  for (const [path, pg] of Object.entries(DIALECT_PAGES)) { const h = dialectPage(path); assert.ok(h && !h.includes("✗"), path); for (const e of pg.examples) assert.equal(explain(e, { dialect: pg.dialect }).warnings.filter(w => /reject/.test(w)).length, 0, e); }
 });
 
 console.log(`\n${pass} passed`);

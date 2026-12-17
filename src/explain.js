@@ -54,7 +54,7 @@ function timePart(c) {
   }
   if (h.length * m.length <= 6) return "at " + list(h.flatMap(x => m.map(y => `${pad(x)}:${pad(y)}`)));
   const hs = stepOf(h, 0, 23);
-  const hours = hs && hs.full ? `every ${hs.step} hours${hs.start ? ` from ${pad(hs.start)}:00` : ""}` : `during hours ${runs(h, pad)}`;
+  const hours = hs && hs.full ? `every ${hs.step} hours${hs.start ? ` from ${pad(hs.start)}:00` : ""}` : h.length === 1 ? `between ${pad(h[0])}:00 and ${pad(h[0])}:59` : `during hours ${runs(h, pad)}`;
   if (m.length === 1) return `at minute ${m[0]}, ${hours}`;
   if (ms && ms.full) return `every ${ms.step} minutes, ${hours}`;
   return `at minutes ${runs(m)}, ${hours}`;

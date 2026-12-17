@@ -81,6 +81,7 @@ export function normalize(expr, dialect) {
     if (hasDigitDow(five[4]) && dialect === "quartz" && f.length === 6 && five[4] !== "?")
       warnings.push("Read as Quartz, where weekday 1 = Sunday. If this is a Spring cron, 1 = Monday: pass dialect \"spring\".");
     five[4] = shiftDow(five[4], label);
+    if (dialect !== "cloudflare") five[4] = five[4].split(",").map(x => /^L$/i.test(x) ? "6" : x).join(","); // bare L = last day of the week = Saturday
   } else if (dialect === "spring" && hasDigitDow(five[4]) && five.includes("?"))
     warnings.push("Read as Spring, where weekday 1 = Monday. In Quartz, 1 = Sunday: pass dialect \"quartz\".");
   // Spring ANDs the day fields; the engine's dayMatches honours c.and.

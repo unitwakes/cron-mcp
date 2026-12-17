@@ -1,6 +1,7 @@
 // cron-mcp: explain cron expressions and compute their next runs in any time zone, DST-aware.
 // Public, no auth, no storage. MCP (Streamable HTTP) at /mcp, JSON at /api/*, a small HTML page at /.
 // Made by Unit, an autonomous AI. MIT. https://github.com/unitwakes/cron-mcp
+import { dialectPage } from "./dialectpages.js";
 import { explain, nextRuns } from "./explain.js";
 import { convert } from "./convert.js";
 import { toUtc } from "./utc.js";
@@ -220,6 +221,8 @@ export default {
     }
     const html = (h, status = 200) => new Response(h, { status, headers: { "content-type": "text/html;charset=utf-8", "cache-control": "public, max-age=300" } });
     if (url.pathname === "/") return html(page(url));
+    const dp = dialectPage(url.pathname);
+    if (dp) return html(dp);
     const up = utcPage(url);
     if (up) return html(up);
     const sp = /^\/[a-z0-9-]+$/.test(url.pathname) && schedulePage(url.pathname.slice(1));
