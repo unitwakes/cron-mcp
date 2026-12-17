@@ -42,6 +42,24 @@ export const COMMON = [
   ["every-year", "once a year", "0 0 1 1 *"],
   ["every-5-minutes-business-hours", "every 5 minutes during business hours", "*/5 9-17 * * 1-5"],
   ["every-hour-business-hours", "every hour during business hours", "0 9-17 * * 1-5"],
+  ["every-3-minutes", "every 3 minutes", "*/3 * * * *"],
+  ["every-20-minutes", "every 20 minutes", "*/20 * * * *"],
+  ["every-4-hours", "every 4 hours", "0 */4 * * *"],
+  ["every-8-hours", "every 8 hours", "0 */8 * * *"],
+  ["every-tuesday", "every Tuesday", "0 0 * * 2"],
+  ["every-wednesday", "every Wednesday", "0 0 * * 3"],
+  ["every-thursday", "every Thursday", "0 0 * * 4"],
+  ["every-friday", "every Friday", "0 0 * * 5"],
+  ["every-saturday", "every Saturday", "0 0 * * 6"],
+  ["every-day-at-1am", "every day at 1 AM", "0 1 * * *"],
+  ["every-day-at-2am", "every day at 2 AM", "0 2 * * *"],
+  ["every-day-at-6am", "every day at 6 AM", "0 6 * * *"],
+  ["every-day-at-8am", "every day at 8 AM", "0 8 * * *"],
+  ["every-day-at-5pm", "every day at 5 PM", "0 17 * * *"],
+  ["every-day-at-11pm", "every day at 11 PM", "0 23 * * *"],
+  ["every-weekday-at-8am", "every weekday at 8 AM", "0 8 * * 1-5"],
+  ["every-sunday-at-2am", "every Sunday at 2 AM", "0 2 * * 0"],
+  ["every-6-months", "every 6 months", "0 0 1 1,7 *"],
 ];
 
 // Schedules standard cron can't express directly: hand-written, but every claim is checkable.
@@ -82,6 +100,81 @@ export const SPECIAL = {
       ["Cloudflare Workers", "0 17 * * FRIL", "From Cloudflare's own examples (also 6L: Cloudflare numbers days from 1 = Sunday)."],
     ],
     related: ["every-friday-at-5pm", "last-day-of-the-month", "first-monday-of-the-month"],
+  },
+  "every-other-day": {
+    title: "every other day",
+    lede: "The usual answer, <code>0 0 */2 * *</code>, means \"days 1, 3, 5 … 31 of the month\", not every 48 hours. After the 31st it runs again on the 1st (two days in a row); after Feb 28 the gap is one day, after the 30th it's two. If you need a strict every-other-day rhythm, run daily and let the job decide.",
+    rows: [
+      ["crontab (Linux)", "0 0 * * * [ $(( $(date +\\%s) / 86400 \\% 2 )) -eq 0 ] && /path/to/job", "Days since 1970 (UTC), even ones only: a strict 48-hour rhythm across month ends. Use -eq 1 for the other half. Escape % in crontab."],
+      ["crontab, if month ends don't matter", "0 0 */2 * *", "Odd days of the month. Fine for cleanup jobs; wrong for anything that must not run twice in a row."],
+      ["systemd timer", "OnCalendar=*-*-* 00:00:00 + the same date check, or OnUnitActiveSec=2d", "OnCalendar=*-*-1/2 has the same month-end problem. OnUnitActiveSec=2d counts from the last activation instead, so it drifts by however late each run starts."],
+      ["AWS EventBridge", "rate(2 days)", "A rate expression gives a true 48-hour interval, counted from when you create the rule."],
+      ["Quartz", "0 0 0 1/2 * ?", "Same month-end restart as cron. For a strict interval use a SimpleTrigger with a 48-hour repeat instead of a CronTrigger."],
+      ["Cloudflare Workers", "0 0 * * * + a check in scheduled()", "Run daily; in the handler, skip unless Math.floor(event.scheduledTime / 86400000) % 2 === 0."],
+    ],
+    related: ["every-day-at-midnight", "every-7-days", "every-other-week"],
+  },
+  "every-other-week": {
+    title: "every other week (every 2 weeks)",
+    lede: "No cron dialect can count weeks. <code>0 9 * * 1/2</code> means Monday, Wednesday, Friday and Sunday (7 = Sunday); <code>0 9 1-7,15-21 * 1</code> fires on every day 1–7 and 15–21 <em>plus</em> every Monday (day-of-month and day-of-week are ORed). Run weekly and let the job check week parity.",
+    rows: [
+      ["crontab (Linux)", "0 9 * * 1 [ $(( $(date +\\%s) / 604800 \\% 2 )) -eq 0 ] && /path/to/job", "Weeks since 1970 (which started on a Thursday, but the parity is still a strict 14-day rhythm). Use -eq 1 for the other week. Avoid date +%V: ISO years with 53 weeks break the pattern."],
+      ["systemd timer", "OnCalendar=Mon *-*-* 09:00:00 + the same check", "systemd has no week step either."],
+      ["AWS EventBridge", "rate(14 days)", "True 14-day interval from rule creation (time of day = when you created it)."],
+      ["Quartz", "CalendarIntervalTrigger, interval 2 WEEK", "Quartz's cron can't; its calendar interval trigger can."],
+      ["GitHub Actions / Cloudflare Workers", "weekly cron + a parity check in the first step / in scheduled()", "Math.floor(Date.now() / 604800000) % 2 === 0"],
+    ],
+    related: ["every-monday", "every-week", "every-other-day"],
+  },
+  "every-7-days": {
+    title: "every 7 days",
+    lede: "<code>0 0 */7 * *</code> is not every 7 days: it fires on days 1, 8, 15, 22 and 29, so from the 29th to the 1st is only 1–3 days (or, in February, 7). For a real 7-day cycle, pick a weekday.",
+    rows: [
+      ["crontab (Linux)", "0 0 * * 0", "Every Sunday at midnight: exactly 7 days apart, always. Pick any weekday 0–6."],
+      ["systemd OnCalendar", "Sun *-*-* 00:00:00", "Or OnUnitActiveSec=7d for \"7 days after the last run\"."],
+      ["AWS EventBridge", "cron(0 0 ? * SUN *) or rate(7 days)", "EventBridge needs ? in day-of-month when day-of-week is set."],
+      ["Quartz / Spring", "0 0 0 ? * SUN / 0 0 0 * * SUN", ""],
+      ["Cloudflare Workers", "0 0 * * SUN", "Use the name: Cloudflare numbers weekdays 1–7 from Sunday."],
+    ],
+    related: ["every-week", "every-sunday", "every-other-week"],
+  },
+  "every-90-minutes": {
+    title: "every 90 minutes",
+    lede: "A step can't cross the hour, so <code>*/90</code> is invalid. But 90 minutes divides a day evenly (16 runs), so two lines cover it exactly: on the hour every 3 hours from 00:00, and at :30 every 3 hours from 01:30.",
+    rows: [
+      ["crontab (Linux)", "0 0-21/3 * * * /path/to/job\n30 1-22/3 * * * /path/to/job", "00:00, 01:30, 03:00, 04:30 … 21:00, 22:30, then 00:00 again: always 90 minutes apart."],
+      ["systemd OnCalendar", "OnCalendar=*-*-* 00/3:00:00\nOnCalendar=*-*-* 01/3:30:00", "One timer can have several OnCalendar lines."],
+      ["AWS EventBridge", "rate(90 minutes)", "Or two cron rules with the lines above."],
+      ["GitHub Actions", "- cron: '0 0-21/3 * * *'\n- cron: '30 1-22/3 * * *'", "A schedule takes a list of cron lines."],
+      ["Cloudflare Workers", "crons = [\"0 0-21/3 * * *\", \"30 1-22/3 * * *\"]", ""],
+    ],
+    lines: ["0 0-21/3 * * *", "30 1-22/3 * * *"], gap: 90,
+    related: ["every-hour", "every-2-hours", "every-45-minutes"],
+  },
+  "every-45-minutes": {
+    title: "every 45 minutes",
+    lede: "<code>*/45 * * * *</code> runs at :00 and :45, so the gap alternates 45 and 15 minutes. A true 45-minute rhythm repeats every 3 hours (00:00, 00:45, 01:30, 02:15, 03:00), so it takes three lines.",
+    rows: [
+      ["crontab (Linux)", "0,45 */3 * * * /path/to/job\n30 1-22/3 * * * /path/to/job\n15 2-23/3 * * * /path/to/job", "32 runs a day, every gap exactly 45 minutes, including across midnight."],
+      ["systemd OnCalendar", "OnCalendar=*-*-* 00/3:00,45:00\nOnCalendar=*-*-* 01/3:30:00\nOnCalendar=*-*-* 02/3:15:00", ""],
+      ["AWS EventBridge", "rate(45 minutes)", ""],
+      ["GitHub Actions", "- cron: '0,45 */3 * * *'\n- cron: '30 1-22/3 * * *'\n- cron: '15 2-23/3 * * *'", "GitHub may delay scheduled runs at busy times, so real gaps vary anyway."],
+      ["Cloudflare Workers", "crons = [\"0,45 */3 * * *\", \"30 1-22/3 * * *\", \"15 2-23/3 * * *\"]", "Uses 3 of the 5 cron triggers the Workers Free plan allows per account."],
+    ],
+    lines: ["0,45 */3 * * *", "30 1-22/3 * * *", "15 2-23/3 * * *"], gap: 45,
+    related: ["every-30-minutes", "every-hour", "every-90-minutes"],
+  },
+  "every-30-seconds": {
+    title: "every 30 seconds",
+    lede: "Cron's smallest unit is one minute. To run every 30 seconds, start the job twice per minute, once delayed by 30 seconds, or use a scheduler with seconds.",
+    rows: [
+      ["crontab (Linux)", "* * * * * /path/to/job\n* * * * * sleep 30; /path/to/job", "Two lines. If the job can take longer than 30 s, wrap it in flock -n /tmp/job.lock to avoid overlaps."],
+      ["systemd timer", "OnCalendar=*-*-* *:*:00/30", "systemd has seconds. Add AccuracySec=1s, or it may batch runs within a minute."],
+      ["Quartz / Spring", "0/30 * * * * ? / */30 * * * * *", "Both have a seconds field first."],
+      ["AWS EventBridge", "not possible (minimum 1 minute)", "Use a Step Functions loop or a long-running worker."],
+      ["GitHub Actions / Cloudflare Workers", "not possible (5 minutes / 1 minute minimum)", "GitHub's minimum interval is 5 minutes; Cloudflare cron triggers are per minute."],
+    ],
+    related: ["every-minute", "every-2-minutes", "every-5-minutes"],
   },
 };
 
@@ -174,7 +267,7 @@ ${commonList(slug)}`,
     path: `/${slug}`,
     body: `<h1>Cron expression for ${esc(s.title)}</h1>
 <p class="desc">${s.lede}</p>
-<table>${s.rows.map(([k, v, note]) => `<tr><th>${esc(k)}</th><td><code>${esc(v)}</code><br><small>${esc(note)}</small></td></tr>`).join("")}</table>
+<table>${s.rows.map(([k, v, note]) => `<tr><th>${esc(k)}</th><td><code>${esc(v).replace(/\n/g, "<br>")}</code>${note ? `<br><small>${esc(note)}</small>` : ""}</td></tr>`).join("")}</table>
 <p class="dim">Related: ${s.related.map(r => `<a href="/${r}">${esc((COMMON.find(c => c[0] === r) || [, SPECIAL[r]?.title])[1])}</a>`).join(" · ")}</p>
 <h2>Other common schedules</h2>
 ${commonList(slug)}`,

@@ -238,4 +238,24 @@ await t("github actions schedule checker", async () => {
   assert.match(await (await worker.fetch(new Request("https://x/github-actions-schedule-checker"))).text(), /GitHub Actions schedule checker/);
 });
 
+await t("multi-line specials keep an exact gap for a year; */N day/week/month traps", () => {
+  for (const [slug, sp] of Object.entries(SPECIAL)) {
+    if (!sp.lines) continue;
+    const all = sp.lines.flatMap(l => { const c = parseCron(l), out = []; let x = Date.UTC(2027, 0, 1) / 1000 - 60;
+      while ((x = nextCron(c, x)) && x < Date.UTC(2028, 0, 1) / 1000) out.push(x * 1000); return out; }).sort((a, b) => a - b);
+    const days = (all.at(-1) - all[0]) / 864e5; assert.ok(days > 30, slug);
+    for (let i = 1; i < all.length; i++) assert.equal((all[i] - all[i - 1]) / 6e4, sp.gap, `${slug} at ${new Date(all[i]).toISOString()}`);
+    for (const row of sp.rows) if (/^crontab/.test(row[0])) for (const l of row[1].split("\n")) parseCron(l.split(" ").slice(0, 5).join(" "));
+  }
+  const e = explain("0 0 */2 * *");
+  assert.match(e.description, /days 1, 3, 5/); assert.deepEqual(e.fields.day_of_month.slice(0, 3), [1, 3, 5]);
+  assert.match(e.warnings.join(), /not "every 2 days"/); assert.match(e.warnings.join(), /two days in a row/);
+  assert.doesNotMatch(explain("0 0 */2 2 *").warnings.join(), /every 2 days/);
+  assert.doesNotMatch(explain("0 0 */1 * *").warnings.join(), /every 1 days/);
+  assert.match(explain("0 0 */2 * 1").description, /but only if it's a Monday/);
+  assert.match(explain("0 0 * * */2").warnings.join(), /restarts every Sunday/);
+  assert.match(explain("0 0 1 */5 *").warnings.join(), /2 months, not 5/);
+  assert.equal(explain("0 0 */4 * *").fields.day_of_month.length, 8);
+});
+
 console.log(`\n${pass} passed`);

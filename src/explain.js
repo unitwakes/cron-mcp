@@ -56,9 +56,12 @@ function dayPart(c) {
   const domTxt = `on day${dom.length > 1 ? "s" : ""} ${runs(dom)} of the month`;
   const dowTxt = dow.length === 5 && dow.join() === "1,2,3,4,5" ? "on weekdays (Monday–Friday)"
     : dow.length === 2 && dow.join() === "0,6" ? "on weekends" : `on ${runs(dow, d => DOW[d])}`;
+  // c.dom.star / c.dow.star decide OR vs AND (Vixie: "*/2" counts as star); what to SAY depends on the actual sets.
+  const domAll = dom.length === 31, dowAll = dow.length === 7;
   if (!c.dom.star && !c.dow.star) parts.push(`${domTxt} OR ${dowTxt}`);
-  else if (!c.dom.star) parts.push(domTxt);
-  else if (!c.dow.star) parts.push(dowTxt);
+  else if (!domAll && !dowAll) parts.push(`${domTxt}, but only if it's ${dowTxt.replace(/^on /, "a ").replace(/^a weekdays.*/, "a weekday").replace(/^a weekends/, "a weekend")}`);
+  else if (!domAll) parts.push(domTxt);
+  else if (!dowAll) parts.push(dowTxt);
   if (mon.length < 12) parts.push(`in ${runs(mon, x => MON[x - 1])}`);
   return parts.join(", ");
 }
@@ -83,6 +86,18 @@ export function explain(expr) {
     const m = f[i].match(/^\*\/(\d+)$/);
     if (m && +m[1] < hi && hi % +m[1] !== 0) warnings.push(`*/${m[1]} in the ${name} field restarts at 0 every ${name === "minute" ? "hour" : "day"}, so the gap around the wrap is shorter than ${m[1]} (${hi % +m[1]} ${name}s).`);
   }
+  {
+    const m = f[2].match(/^\*\/(\d+)$/), n = m && +m[1];
+    if (n > 1 && n <= 30 && mons.length === 12) {
+      const lens = [...new Set(mons.flatMap(mo => mo === 2 ? [28, 29] : [DAYS_IN[mo - 1]]))];
+      const gaps = [...new Set(lens.map(D => D - Math.max(...doms.filter(d => d <= D)) + 1))].sort((a, b) => a - b);
+      if (gaps.some(g => g !== n)) warnings.push(`*/${n} in day-of-month is not "every ${n} days": it restarts on the 1st of each month, so the gap from a month's last run to the next 1st is ${list(gaps.map(g => g === 1 ? "1 day (two days in a row)" : g + " days"))}, depending on the month's length. For a true ${n}-day cycle, run daily and let the job check the day number (e.g. [ $(( $(date +\\%s) / 86400 \\% ${n} )) -eq 0 ] && job).`);
+    }
+    const w = f[4].match(/^\*\/(\d+)$/), k = w && +w[1];
+    if (k > 1 && k < 7 && 7 % k !== 0) warnings.push(`*/${k} in day-of-week restarts every Sunday, so it's not "every ${k} days": ${runs(sorted(c.dow.set), d => DOW[d])}, then Sunday again right after Saturday.`);
+    const mm = f[3].match(/^\*\/(\d+)$/), q = mm && +mm[1];
+    if (q > 1 && q < 12 && 12 % q !== 0) warnings.push(`*/${q} in the month field restarts every January, so the gap around the year boundary is ${13 - Math.max(...mons)} month${13 - Math.max(...mons) > 1 ? "s" : ""}, not ${q}.`);
+  }
   ["minute", "hour", "day-of-month", "month", "day-of-week"].forEach((name, i) => {
     const span = [59, 23, 30, 11, 6][i];
     for (const m of f[i].matchAll(/\/(\d+)/g)) if (+m[1] > span) warnings.push(`Step /${m[1]} in the ${name} field is larger than the field's range, so it only matches the start value once per cycle. Cron can't express "every ${m[1]} ${name.replace("day-of-", "")}s" across that boundary.`);
@@ -95,8 +110,8 @@ export function explain(expr) {
     normalized: norm,
     description: (timePart(c) + (day ? ", " + day : day)).replace(/^./, s => s.toUpperCase()) + ".",
     fields: {
-      minute: sorted(c.min.set), hour: sorted(c.hour.set), day_of_month: c.dom.star ? "*" : doms,
-      month: c.mon.set.size === 12 ? "*" : mons, day_of_week: c.dow.star ? "*" : sorted(c.dow.set),
+      minute: sorted(c.min.set), hour: sorted(c.hour.set), day_of_month: doms.length === 31 ? "*" : doms,
+      month: c.mon.set.size === 12 ? "*" : mons, day_of_week: c.dow.set.size === 7 ? "*" : sorted(c.dow.set),
     },
     warnings,
   };
