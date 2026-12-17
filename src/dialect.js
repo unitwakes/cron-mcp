@@ -14,18 +14,31 @@ export const DIALECTS = {
   spring: "Spring @Scheduled",
 };
 
-// Shift numeric weekdays 1-7 (Sun-Sat) down to 0-6. Steps (after /) and # counts are left alone.
+const WD = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
+const wdNum = x => (/^\d+$/.test(x) ? +x : WD.indexOf(x.toUpperCase()) + 1); // 1-7 numbering
+// Shift numeric weekdays 1-7 (Sun-Sat) down to 0-6. Steps keep their size; "n/s" and "*/s" get an explicit end (7)
+// first, because the engine's own range ends at 7 = Sunday. Wrapping ranges (FRI-MON) become two ranges.
 function shiftDow(f, label) {
-  return f.split(",").map(part => {
-    const [range, step] = part.split("/");
-    const shifted = range.replace(/(^|-)(\d+)(?=$|-|L|#)/g, (all, pre, n) => {
+  return f.split(",").flatMap(part => {
+    let [range, step] = part.split("/");
+    if (step !== undefined && range === "*") range = "1-7";
+    else if (step !== undefined && /^(\d+|[a-z]{3})$/i.test(range)) range = `${range}-7`;
+    const r = range.match(/^(\d+|[a-z]{3})-(\d+|[a-z]{3})$/i);
+    if (r) {
+      const a = wdNum(r[1]), b = wdNum(r[2]);
+      if (a < 1 || a > 7 || b < 1 || b > 7) throw new Error(`${label} numbers weekdays 1-7 (1 = Sunday); "${range}" is out of range`);
+      if (a > b) { // wrap: FRI-MON = FRI-SAT,SUN-MON
+        if (step !== undefined) throw new Error(`"${part}": a wrapping weekday range with a step isn't supported here; write the days as a list`);
+        return [`${a - 1}-6`, `0-${b - 1}`];
+      }
+      return [`${a - 1}-${b - 1}${step === undefined ? "" : "/" + step}`];
+    }
+    return [part.replace(/^(\d+)(?=$|L|#)/, (all, n) => {
       if (+n < 1 || +n > 7) throw new Error(`${label} numbers weekdays 1-7 (1 = Sunday); "${n}" is out of range`);
-      return pre + (+n - 1);
-    });
-    return step === undefined ? shifted : `${shifted}/${step}`;
+      return String(+n - 1);
+    })];
   }).join(",");
 }
-
 function simpleSet(f, lo, hi, name) {
   const out = new Set();
   for (const part of f.split(",")) {
@@ -47,6 +60,7 @@ export function normalize(expr, dialect) {
   let raw = String(expr || "").trim();
   if (/^rate\(/i.test(raw)) throw new Error(`${raw} is an AWS rate expression (a fixed interval from when the rule was created), not cron; there are no fixed clock times to explain`);
   if (dialect && !DIALECTS[dialect]) throw new Error(`unknown dialect "${dialect}" (use one of: ${Object.keys(DIALECTS).join(", ")})`);
+  if (/^cron\(/i.test(raw) && !/\)$/.test(raw)) throw new Error("cron( is missing its closing parenthesis");
   const m = raw.match(/^cron\((.*)\)$/i);
   if (m) { raw = m[1].trim(); dialect = dialect || "aws"; }
   if (raw.startsWith("@")) return { dialect: "cron", cron5: raw, warnings: [] };

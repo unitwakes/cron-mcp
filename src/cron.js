@@ -31,6 +31,7 @@ function special(part, i) {
   if (i === 2) {
     let m;
     if (/^L$/i.test(part)) return { kind: "L", test: d => d.getUTCDate() === lastDay(d) };
+    if (/^L-0$/i.test(part)) return { kind: "L", test: d => d.getUTCDate() === lastDay(d) };
     if ((m = part.match(/^L-(\d+)$/i))) { const n = +m[1]; if (n > 30) throw new Error(`"${part}": offset must be 0-30`); return { kind: "L-", n, test: d => d.getUTCDate() === lastDay(d) - n }; }
     if (/^LW$/i.test(part)) return { kind: "LW", test: d => { const L = lastDay(d); return d.getUTCDate() === nearestWeekday(d.getUTCFullYear(), d.getUTCMonth(), L, L); } };
     if ((m = part.match(/^(\d+)W$/i))) { const n = +m[1]; if (n < 1 || n > 31) throw new Error(`"${part}": day must be 1-31`); return { kind: "W", n, test: d => d.getUTCDate() === nearestWeekday(d.getUTCFullYear(), d.getUTCMonth(), n, lastDay(d)) }; }

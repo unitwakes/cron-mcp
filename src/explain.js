@@ -6,7 +6,11 @@ import { normalize } from "./dialect.js";
 // Parse any supported dialect into the engine's form (+ years, Spring AND rule).
 export function parseAny(expr, dialect) {
   const n = normalize(expr, dialect);
-  const c = parseCron(n.cron5);
+  let c;
+  try { c = parseCron(n.cron5); } catch (e) {
+    if (n.dialect === "cron") throw e;
+    throw new Error(`${e.message} (read as ${n.label}; weekday numbers in this message use 0 = Sunday)`);
+  }
   if (n.years) c.years = n.years;
   if (n.andDays) c.and = true;
   return { c, n };

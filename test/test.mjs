@@ -302,6 +302,12 @@ await t("dialects: AWS, Quartz, Spring, Cloudflare, L/W/#", () => {
   // other tools refuse extensions clearly
   assert.throws(() => convert("0 9 L * *"), /standard 5-field/);
   assert.match(d("cron(0 9 ? * L *)").description, /Saturday/);
+  for (const [e, o] of [["0 0 8 ? * 2/2"], ["cron(0 8 ? * 2/2 *)"], ["0 12 * * 2/2", { dialect: "cloudflare" }], ["0 0 8 ? * MON/2"]]) assert.match(d(e, o).description, /on Monday, Wednesday and Friday\./, e);
+  assert.match(d("0 0 8 ? * */2").description, /Sunday, Tuesday, Thursday and Saturday/);
+  assert.match(d("0 0 12 ? * FRI-MON").description, /Sunday, Monday, Friday and Saturday/);
+  assert.throws(() => d("0 0 9 ? * 2#6"), /0 = Sunday/);
+  assert.throws(() => d("cron(0 8 ? * MON-FRI *"), /closing parenthesis/);
+  assert.match(d("0 0 9 L-0 * ?").description, /last day of the month/);
   for (const [path, pg] of Object.entries(DIALECT_PAGES)) { const h = dialectPage(path); assert.ok(h && !h.includes("✗"), path); for (const e of pg.examples) assert.equal(explain(e, { dialect: pg.dialect }).warnings.filter(w => /reject/.test(w)).length, 0, e); }
 });
 
