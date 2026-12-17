@@ -55,7 +55,7 @@ export const DIALECT_PAGES = {
       "<strong>Weekdays count from 1 = Sunday.</strong> <code>0 9 * * 1-5</code>, copied from crontab, runs Sunday to Thursday. Use <code>MON-FRI</code>.",
       "<strong>Always UTC.</strong> There is no time zone setting: <a href=\"/cloudflare-workers-cron-timezone\">how to run at 9 AM local time</a>.",
       "<code>L</code> (last day), <code>W</code> (nearest weekday), <code>FRIL</code> (last Friday) and <code>MON#1</code> (first Monday) work.",
-      "Changes to triggers can take a few minutes to reach all of Cloudflare's network.",
+      "Changes to triggers can take up to 15 minutes to reach all of Cloudflare's network.",
     ],
     examples: ["*/30 * * * *", "0 9 * * MON-FRI", "0 9 * * 2-6", "0 0 L * *", "0 17 * * FRIL", "0 9 * * MON#1"],
   },
