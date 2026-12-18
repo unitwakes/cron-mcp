@@ -269,12 +269,34 @@ function callArgs(text, from) {
 // so commented-out code and code-inside-strings don't count as schedules.
 function mask(text, path) {
   const py = /\.py$/i.test(path), sql = /\.sql$/i.test(path), hashC = py || /\.(rb|ex|exs)$/i.test(path);
+  const js = /\.(js|mjs|cjs|ts|mts|cts|jsx|tsx)$/i.test(path), cs = /\.cs$/i.test(path), kt = /\.(kt|kts|scala)$/i.test(path);
   const out = text.split(""), inStr = new Uint8Array(text.length + 1);
   const blank = (a, b) => { for (let k = a; k < b; k++) if (out[k] !== "\n") out[k] = " "; };
   for (let i = 0; i < text.length;) {
     const c = text[i], two = text.slice(i, i + 2), three = text.slice(i, i + 3);
     if ((!hashC && !sql && two === "//") || (hashC && c === "#") || (sql && two === "--")) { const e = text.indexOf("\n", i); const end = e < 0 ? text.length : e; blank(i, end); i = end; continue; }
-    if (!hashC && two === "/*") { const e = text.indexOf("*/", i + 2); const end = e < 0 ? text.length : e + 2; blank(i, end); i = end; continue; }
+    if (!hashC && two === "/*") {
+      let end = text.length;
+      if (kt) { // Kotlin/Scala block comments nest
+        let depth = 0;
+        for (let k = i; k < text.length - 1; k++) {
+          if (text[k] === "/" && text[k + 1] === "*") { depth++; k++; }
+          else if (text[k] === "*" && text[k + 1] === "/") { k++; if (--depth === 0) { end = k + 1; break; } }
+        }
+      } else { const e = text.indexOf("*/", i + 2); if (e >= 0) end = e + 2; }
+      blank(i, end); i = end; continue;
+    }
+    if (js && c === "/" && /(^|[(,=:[!&|?{};+\-*%<>~^]|\breturn|\btypeof|\bcase)\s*$/.test(text.slice(Math.max(0, i - 12), i).replace(/^.*\n/s, "\n").replace(/^\n/, ""))) {
+      // regex literal: skip to its closing slash (escapes and [...] classes respected)
+      let j = i + 1, cls = false;
+      while (j < text.length && text[j] !== "\n" && (cls || text[j] !== "/")) { if (text[j] === "\\") j++; else if (text[j] === "[") cls = true; else if (text[j] === "]") cls = false; j++; }
+      if (text[j] === "/") { inStr.fill(1, i + 1, j); i = j + 1; continue; }
+    }
+    if (cs && c === '"' && /@\$?$|\$@$/.test(text.slice(Math.max(0, i - 2), i))) { // C# verbatim string: no escapes, "" is a quote
+      let j = i + 1;
+      while (j < text.length && !(text[j] === '"' && text[j + 1] !== '"')) j += text[j] === '"' ? 2 : 1;
+      inStr.fill(1, i + 1, j); i = j + 1; continue;
+    }
     if (sql && c === "$") { const t = text.slice(i, i + 40).match(/^\$(\w*)\$/); if (t) { const e = text.indexOf(t[0], i + t[0].length); const end = e < 0 ? text.length : e + t[0].length; inStr.fill(1, i + t[0].length, end - t[0].length); i = end; continue; } }
     if ((py || /\.(java|kt|scala)$/i.test(path)) && (three === '"""' || three === "'''")) { const e = text.indexOf(three, i + 3); const end = e < 0 ? text.length : e + 3; inStr.fill(1, i + 3, end - 3); i = end; continue; }
     if (c === '"' || c === "'" || c === "`") {
