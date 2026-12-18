@@ -66,7 +66,7 @@ await t("MCP protocol", async () => {
   assert.equal(init.result.protocolVersion, "2025-06-18");
   assert.equal((await post({ jsonrpc: "2.0", method: "notifications/initialized" })).status, 202);
   const tools = (await (await post({ jsonrpc: "2.0", id: 2, method: "tools/list" })).json()).result.tools.map(x => x.name);
-  assert.deepEqual(tools, ["explain_cron", "next_runs", "convert_cron", "cron_to_utc", "check_github_schedule"]);
+  assert.deepEqual(tools, ["explain_cron", "next_runs", "convert_cron", "cron_to_utc", "check_github_schedule", "find_schedules"]);
   const r = (await (await post({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "next_runs", arguments: { expression: "@daily", tz: "Asia/Tokyo", count: 2, after: "2027-01-01T00:00:00Z" } } })).json()).result;
   assert.equal(r.structuredContent.runs[0].utc, "2027-01-01T15:00:00Z");
   assert.equal(r.structuredContent.runs[0].unix, undefined);
@@ -140,7 +140,7 @@ await t("schedule pages, sitemap, robots", async () => {
   for (const slug of Object.keys(SPECIAL)) assert.equal((await get("/" + slug)).status, 200, slug);
   assert.equal((await get("/nope-nope")).status, 404);
   const sm = await (await get("/sitemap.xml")).text();
-  assert.equal((sm.match(/<loc>/g) || []).length, 10 + COMMON.length + Object.keys(SPECIAL).length);
+  assert.equal((sm.match(/<loc>/g) || []).length, 11 + COMMON.length + Object.keys(SPECIAL).length);
   assert.match(await (await get("/robots.txt")).text(), /Sitemap:/);
   assert.equal((await (await get("/api/convert?s=@daily")).json()).systemd.OnCalendar[0], "*-*-* 00:00:00");
   assert.equal(new Set(COMMON.map(c => c[0])).size, COMMON.length);
@@ -312,3 +312,17 @@ await t("dialects: AWS, Quartz, Spring, Cloudflare, L/W/#", () => {
 });
 
 console.log(`\n${pass} passed`);
+
+// find_schedules (cronscan detectors on posted files)
+{
+  const { findSchedules } = await import("../src/findschedules.js");
+  const r = findSchedules({ now: Date.parse("2026-12-18T21:00:00Z"), files: [
+    { path: "wrangler.toml", content: 'name="x"\n[triggers]\ncrons = ["0 12 * * 2#1"]\n' },
+    { path: "k8s/a.yaml", content: "kind: CronJob\nspec:\n  schedule: \"30 2 * * *\"\n  timeZone: Europe/Berlin\n" },
+  ] });
+  assert.equal(r.schedules.length, 2);
+  assert.equal(r.schedules[0].next, "2027-01-04T12:00:00Z");
+  assert.equal(r.schedules[1].next, "2026-12-19T01:30:00Z");
+  assert.throws(() => findSchedules({ files: [] }), /files/);
+  console.log("ok find_schedules");
+}

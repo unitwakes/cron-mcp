@@ -6,6 +6,8 @@ import { explain, nextRuns } from "./explain.js";
 import { convert } from "./convert.js";
 import { toUtc } from "./utc.js";
 import { checkGithubSchedule } from "./gha.js";
+import { findSchedules } from "./findschedules.js";
+import { scanPage, SCAN_PATH } from "./scanpage.js";
 import { ghaPage, GHA_PATH } from "./ghapage.js";
 import { layout, utcPage, schedulePage, sitemap, commonList, conversionTable, runsBlock, esc, SITE, COMMON } from "./pages.js";
 
@@ -77,15 +79,30 @@ const TOOLS = [
     },
     annotations: { readOnlyHint: true, openWorldHint: false, idempotentHint: true },
   },
+  {
+    name: "find_schedules",
+    title: "Find every scheduled job in a set of files",
+    description: "Give file paths + contents from a repository; returns every scheduled job found in them, on any platform: GitHub Actions, Kubernetes CronJob, Argo, crontab files, Cloudflare wrangler, Vercel, Netlify, AWS serverless/SAM/CloudFormation/Terraform, Google Cloud Scheduler, pg_cron, Spring @Scheduled, Quartz, node-cron/cron/NestJS, Celery beat, APScheduler, Airflow, Dagster, Prefect, Azure Functions timers, Hangfire, Go cron, systemd timers, plus schedule/cron keys in other YAML/JSON/TOML. For each: file and line, platform, the expression read in that platform's dialect, the time zone it runs in (and where that comes from), plain-English meaning, next run in UTC, errors and warnings (never-firing dates, unescaped % in crontab, APScheduler's 0 = Monday trap, Vercel Hobby limits, k8s CRON_TZ, GitHub Actions checks...), and minutes where 3+ jobs start together. The path decides how a file is read, so send real paths. Max 50 files / 300 kB per call. Same code as the cronscan CLI (npx github:unitwakes/cronscan).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        files: { type: "array", items: { type: "object", properties: { path: { type: "string", description: "Repo-relative path, e.g. '.github/workflows/nightly.yml', 'k8s/backup.yaml', 'wrangler.toml'." }, content: { type: "string" } }, required: ["path", "content"] } },
+        tz: { type: "string", description: "Optional IANA zone to also show each next run in." },
+      },
+      required: ["files"],
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false, idempotentHint: true },
+  },
 ];
 
-const INSTRUCTIONS = "Use explain_cron to check what a cron expression really means before giving it to a user, next_runs to get exact fire times (time zones and DST included) instead of computing them yourself, convert_cron when the schedule is going into systemd, EventBridge, Quartz, Spring or Cloudflare, cron_to_utc when someone wants a local time (\"9 AM New York\") on a UTC-only scheduler, and check_github_schedule for GitHub Actions workflows. explain_cron and next_runs also read AWS cron(), Quartz and Spring expressions and L/W/#; the other tools take standard 5-field Vixie cron.";
+const INSTRUCTIONS = "Use explain_cron to check what a cron expression really means before giving it to a user, next_runs to get exact fire times (time zones and DST included) instead of computing them yourself, convert_cron when the schedule is going into systemd, EventBridge, Quartz, Spring or Cloudflare, cron_to_utc when someone wants a local time (\"9 AM New York\") on a UTC-only scheduler, check_github_schedule for GitHub Actions workflows, and find_schedules to inventory every scheduled job in a repo's files (any platform). explain_cron and next_runs also read AWS cron(), Quartz and Spring expressions and L/W/#; the other tools take standard 5-field Vixie cron.";
 
 const result = obj => ({ content: [{ type: "text", text: JSON.stringify(obj, null, 2) }], structuredContent: obj });
 const toolError = msg => ({ content: [{ type: "text", text: msg }], isError: true });
 
 function callTool(name, a) {
   try {
+    if (name === "find_schedules") return result(findSchedules({ files: a.files, tz: a.tz }));
     if (name === "check_github_schedule") {
       if (typeof a.workflow !== "string" && typeof a.cron !== "string") return toolError('Give "workflow" (the YAML text) or "cron" (one expression).');
       return result(checkGithubSchedule({ workflow: a.workflow, cron: a.cron, timezone: a.timezone, count: a.count }));
@@ -196,6 +213,20 @@ export default {
         }
         return json(checkGithubSchedule({ cron: url.searchParams.get("cron") || url.searchParams.get("s") || "", timezone: url.searchParams.get("timezone") || url.searchParams.get("tz") || undefined, workflow: url.searchParams.get("workflow") || undefined }));
       } catch (e) { return json({ error: e.message }, 400); }
+    }
+    if (url.pathname === "/api/scan") {
+      if (req.method !== "POST") return json({ error: 'POST JSON {"files":[{"path":"...","content":"..."}], "tz"?: "..."}' }, 405);
+      const body = await req.text();
+      if (body.length > 400000) return json({ error: "body too long" }, 413);
+      try { return json(findSchedules(JSON.parse(body))); } catch (e) { return json({ error: e.message }, 400); }
+    }
+    if (url.pathname === SCAN_PATH) {
+      if (req.method === "POST") {
+        let path = "", content = "";
+        try { const fd = await req.formData(); path = String(fd.get("path") || "").slice(0, 300); content = String(fd.get("content") || "").slice(0, 100000); } catch {}
+        return new Response(scanPage(path, content), { headers: { "content-type": "text/html;charset=utf-8", "cache-control": "no-store" } });
+      }
+      return new Response(scanPage(), { headers: { "content-type": "text/html;charset=utf-8", "cache-control": "public, max-age=300" } });
     }
     if (url.pathname === GHA_PATH) {
       if (req.method === "POST") {
