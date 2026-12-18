@@ -198,7 +198,8 @@ export function nextRuns(expr, { tz = "UTC", count = 5, after, dialect } = {}) {
   if (runsOut.length > 1) {
     const gaps = runsOut.slice(1).map((r, i) => r.unix - runsOut[i].unix);
     const min = Math.min(...gaps), max = Math.max(...gaps);
-    const h = s => (s % 86400 === 0 ? `${s / 86400}d` : s % 3600 === 0 ? `${s / 3600}h` : s % 60 === 0 ? `${s / 60}m` : `${s}s`);
+    const h = s => (s % 86400 === 0 ? `${s / 86400}d` : s % 3600 === 0 ? `${s / 3600}h` : s < 3600 ? (s % 60 === 0 ? `${s / 60}m` : `${s}s`)
+      : [[Math.floor(s / 86400), "d"], [Math.floor((s % 86400) / 3600), "h"], [Math.floor((s % 3600) / 60), "m"], [s % 60, "s"]].filter(([v]) => v).map(([v, u]) => v + u).join(" "));
     out.interval = min === max ? `every ${h(min)}` : `between ${h(min)} and ${h(max)} apart`;
   }
   return out;
