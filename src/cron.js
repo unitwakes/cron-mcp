@@ -103,7 +103,19 @@ export function nextCron(c, t) {
 
 // Offset of time zone `tz` from UTC at unix time t, in seconds (e.g. America/New_York in winter → -18000).
 const FMT = new Map();
+// Memoized per 15-minute block: every offset change since 1970 happens on a quarter-hour boundary in UTC.
+const OFF = new Map();
 export function tzOffset(tz, t) {
+  if (tz === "UTC" || tz === "Etc/UTC") return 0;
+  const key = tz + "|" + Math.floor(t / 900);
+  const hit = OFF.get(key);
+  if (hit !== undefined) return hit;
+  if (OFF.size > 20000) OFF.clear();
+  const v = tzOffsetRaw(tz, t);
+  OFF.set(key, v);
+  return v;
+}
+function tzOffsetRaw(tz, t) {
   let f = FMT.get(tz);
   if (!f) FMT.set(tz, f = new Intl.DateTimeFormat("en-US", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }));
   const p = Object.fromEntries(f.formatToParts(new Date(t * 1000)).map(x => [x.type, x.value]));

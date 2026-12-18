@@ -16,8 +16,8 @@ export function findSchedules({ files, tz, now } = {}) {
     if (total > 300000) throw new Error("files too large (max 300 kB in total)");
     finds.push(...detect(f.path.replace(/\\/g, "/").replace(/^\.\//, ""), f.content.replace(/\r\n?/g, "\n")));
   }
-  if (finds.length > 60) throw new Error(`${finds.length} schedules found; send fewer files per call (max 60 schedules)`);
-  const opts = { now: now ?? Date.now(), tz, count: 24 };
+  if (finds.length > 40) throw new Error(`${finds.length} schedules found; send fewer files per call (max 40 schedules)`);
+  const opts = { now: now ?? Date.now(), tz, count: 8 };
   const schedules = finds.map(f => evaluate(f, opts));
   const busy = collisions(schedules, opts.now);
   for (const s of schedules) delete s.runs;
