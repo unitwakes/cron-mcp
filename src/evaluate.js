@@ -10,10 +10,14 @@ const KIND_TEXT = {
   reboot: () => "Runs once at boot (@reboot), not on a clock.",
   interval: e => `Every ${e}, counted from when pg_cron started the job.`,
   airflow_once: () => "Runs once (@once).",
+  every: e => `Fixed interval (${e.replace(/^@every\s+/, "")}) from when the scheduler started, not clock times.`,
+  aps_day: e => `APScheduler day expression ${e.replace(/^day=/, "")} (e.g. "last sun", "1st fri"): no cron equivalent, so no times are listed.`,
+  aps_week: e => `APScheduler trigger with year/week fields (${e}): no cron equivalent, so no times are listed.`,
   airflow_continuous: () => "Starts a new run as soon as the previous one finishes (@continuous).",
 };
 
-const MINUTELY = 60;
+const TEMPLATED = /\{\{|\$\{|<%|%\{|^%\w+%$|\$\(/;
+const restricted = f => !["*", "?"].includes(f);
 export function evaluate(find, { now = Date.now(), tz: viewTz, count = 100 } = {}) {
   const r = { file: find.file, line: find.line, platform: find.platform, expression: find.expr, zone: find.tz || null, errors: [], warnings: [], notes: [] };
   if (find.problem) { r.errors.push(find.problem); return r; }
@@ -25,12 +29,29 @@ export function evaluate(find, { now = Date.now(), tz: viewTz, count = 100 } = {
     r.description = s.description || null;
     r.errors.push(...s.errors); r.warnings.push(...s.warnings); r.notes.push(...(s.dst || []));
     if (s.next_runs && s.next_runs[0]) r.next = s.next_runs[0].utc;
-    if (!s.errors.length && s.cron) addRuns(r, s.cron, "cron", r.zone, now, false, count);
+    if (!s.errors.length && s.cron) {
+      const keep = { next: r.next, notes: r.notes.slice() };
+      addRuns(r, s.cron, "cron", r.zone, now, false, count);
+      r.next = keep.next; r.notes = keep.notes; // GitHub's own DST rules (from the checker), not Vixie's
+    }
     return r;
   }
-  if (find.kind) { r.kind = find.kind; r.description = KIND_TEXT[find.kind](find.expr); return r; }
+  if (!find.kind && TEMPLATED.test(find.expr)) { r.kind = "dynamic"; r.description = KIND_TEXT.dynamic(); return r; }
+  if (r.zone && TEMPLATED.test(r.zone)) { r.notes.push(`Time zone ${r.zone} is filled in at deploy time; times below are UTC.`); r.zone = null; }
+  if (find.kind) {
+    r.kind = find.kind; r.description = KIND_TEXT[find.kind](find.expr);
+    const rate = find.kind === "rate" && find.expr.match(/^rate\(\s*(\S+)\s+(\S+?)\s*\)$/i);
+    if (rate) {
+      const n = +rate[1], unit = rate[2];
+      if (!Number.isInteger(n) || n < 1) r.errors.push(`AWS rate() needs a whole number of at least 1 (got "${rate[1]}").`);
+      else if (!/^(minute|hour|day)s?$/.test(unit)) r.errors.push(`AWS rate() units are minute(s), hour(s) or day(s), lowercase (got "${unit}").`);
+      else if (n === 1 && unit.endsWith("s")) r.errors.push(`AWS wants the singular for 1: rate(1 ${unit.slice(0, -1)}).`);
+      else if (n > 1 && !unit.endsWith("s")) r.errors.push(`AWS wants the plural above 1: rate(${n} ${unit}s).`);
+    }
+    return r;
+  }
   if (find.tzNote) r.notes.push(`Time zone: ${find.tzNote}.`);
-  let expr = find.expr.trim(), dialect = find.dialect;
+  let expr = find.expr.trim(), dialect = find.dialect, andNote = null;
   if (/^(CRON_TZ|TZ)=/.test(expr)) {
     const m = expr.match(/^(?:CRON_TZ|TZ)=(\S+)\s+(.*)$/);
     if (find.platform === "Kubernetes CronJob") r.errors.push("Kubernetes rejects CRON_TZ=/TZ= inside spec.schedule (since 1.27). Use spec.timeZone instead.");
@@ -59,14 +80,31 @@ export function evaluate(find, { now = Date.now(), tz: viewTz, count = 100 } = {
       f[4] = f[4].replace(/^\*\//, "0-6/").replace(/\d+/g, n => String(+n + 1));
       expr = f.join(" ");
     }
-    if (f.length === 5 && f[2] !== "*" && f[4] !== "*") r.warnings.push("APScheduler requires BOTH day fields to match (crontab runs when either matches).");
+    if (f.length === 5 && restricted(f[2]) && restricted(f[4])) { expr = "0 " + expr; dialect = "spring"; andNote = "APScheduler"; }
   }
+  if (dialect === "celery") {
+    dialect = "cron";
+    const f = expr.split(/\s+/);
+    if (f.length === 5 && restricted(f[2]) && restricted(f[4])) { expr = "0 " + expr; dialect = "spring"; andNote = "Celery"; }
+  }
+  let pg = false;
+  if (dialect === "pgcron") {
+    dialect = "cron"; pg = true;
+    const f = expr.split(/\s+/);
+    if (f.length === 5 && f[2] === "$") { f[2] = "L"; expr = f.join(" "); r.notes.push('"$" in day-of-month = the last day of the month (pg_cron).'); }
+  }
+  if (find.seconds) r.notes.push(`Also a seconds field: second=${find.seconds}.`);
   if (r.zone && !validTz(r.zone)) { r.errors.push(`Unknown time zone "${r.zone}". Use an IANA name like America/New_York.`); r.zone = null; }
   else if (r.zone && !/\//.test(r.zone) && !/^(UTC|GMT|Etc\/UTC)$/i.test(r.zone)) r.warnings.push(`"${r.zone}" is an abbreviation or legacy alias, not a location; it may not follow daylight saving the way you expect. Prefer an IANA name like America/New_York.`);
   let x;
   try { x = explain(expr, { dialect }); } catch (e) { r.errors.push(`Invalid: ${e.message}.`); return r; }
   r.description = x.description;
-  for (const w of x.warnings) if (/^Seconds field/.test(w)) r.notes.push(w); else if (!/^Read as (Quartz|Spring)/.test(w)) r.warnings.push(w);
+  for (const w of x.warnings) {
+    if (/^Seconds field/.test(w)) r.notes.push(w);
+    else if (/^Spring checks BOTH/.test(w) && andNote) r.notes.push(`${andNote} requires BOTH day fields to match (day-of-month AND day-of-week), unlike crontab, which runs when either matches. The meaning below follows ${andNote}.`);
+    else if ((pg || find.platform === "APScheduler") && /^L, W and # are extensions/.test(w)) continue;
+    else if (!/^Read as (Quartz|Spring)/.test(w)) r.warnings.push(w);
+  }
   platformChecks(r, find, expr, x);
   addRuns(r, expr, dialect, r.zone || "UTC", now, !r.zone, count);
   if (x.fields.second && x.fields.second.length > 1) r.interval = null;

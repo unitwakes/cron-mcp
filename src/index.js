@@ -11,7 +11,7 @@ import { scanPage, SCAN_PATH } from "./scanpage.js";
 import { ghaPage, GHA_PATH } from "./ghapage.js";
 import { layout, utcPage, schedulePage, sitemap, commonList, conversionTable, runsBlock, esc, SITE, COMMON } from "./pages.js";
 
-const VERSION = "1.4.0";
+const VERSION = "1.5.0";
 const INDEXNOW_KEY = "bd72463115d224cfab92fa142619b144";
 const VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const REPO = "https://github.com/unitwakes/cron-mcp";

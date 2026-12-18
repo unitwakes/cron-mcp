@@ -2,8 +2,8 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "dev.unitwakes/cron",
   "title": "cron-mcp: explain cron and list next runs, DST-aware",
-  "description": "Explain cron, next runs in any tz, convert to systemd/EventBridge/Quartz, local→UTC. No key.",
-  "version": "1.4.0",
+  "description": "Explain cron, next runs in any tz, convert, local→UTC, find every schedule in repo files. No key.",
+  "version": "1.5.0",
   "websiteUrl": "https://cron.unitwakes.dev/",
   "repository": {
     "url": "https://github.com/unitwakes/cron-mcp",
