@@ -17,13 +17,24 @@ const stripComment = v => { const m = v.match(/^\s*(["'])(.*?)\1/); return m ? m
 const D = [];
 
 // --- GitHub Actions ---
+function onBlockOnly(text) {
+  const lines = text.split("\n"); let inOn = false;
+  return lines.map(l => {
+    if (/^\S/.test(l) && !/^#/.test(l)) inOn = /^(on|"on"|'on'|true)\s*:/.test(l);
+    return inOn ? l : "";
+  }).join("\n");
+}
 D.push({
   id: "github-actions",
   match: p => /(^|\/)\.github\/workflows\/[^/]+\.ya?ml$/i.test(p),
   scan(text) {
     if (!/^\s*schedule\s*:/m.test(text) && !/schedule\s*:\s*\[/.test(text)) return [];
     let r;
-    try { r = checkGithubSchedule({ workflow: text, count: 1 }); } catch { return []; }
+    // The checker caps input at 100 kB (public endpoint CPU budget). Big workflows (openclaw's ci.yml is 476 kB) keep only
+    // the top-level on: block, with every other line blanked so line numbers still match.
+    if (text.length > 90000) text = onBlockOnly(text);
+    try { r = checkGithubSchedule({ workflow: text, count: 1 }); }
+    catch (e) { return [{ line: 1, expr: "", platform: "GitHub Actions", problem: `Couldn't check this workflow: ${e.message}.` }]; }
     return r.schedules.map(s => ({ line: s.line, expr: s.cron ?? "", platform: "GitHub Actions", dialect: "cron", tz: s.timezone || "UTC", gha: s }))
       .concat(r.problems.map(p => ({ line: +(p.match(/^Line (\d+)/) || [, 1])[1], expr: "", platform: "GitHub Actions", problem: p })));
   },
