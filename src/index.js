@@ -8,6 +8,7 @@ import { toUtc } from "./utc.js";
 import { checkGithubSchedule } from "./gha.js";
 import { findSchedules } from "./findschedules.js";
 import { scanPage, SCAN_PATH } from "./scanpage.js";
+import { delayPage, DELAY_PATH } from "./delaypage.js";
 import { ghaPage, GHA_PATH } from "./ghapage.js";
 import { layout, utcPage, schedulePage, sitemap, commonList, conversionTable, runsBlock, esc, SITE, COMMON } from "./pages.js";
 
@@ -220,6 +221,7 @@ export default {
       if (body.length > 400000) return json({ error: "body too long" }, 413);
       try { return json(findSchedules(JSON.parse(body))); } catch (e) { return json({ error: e.message }, 400); }
     }
+    if (url.pathname === DELAY_PATH) return new Response(delayPage(), { headers: { "content-type": "text/html;charset=utf-8", "cache-control": "public, max-age=300" } });
     if (url.pathname === SCAN_PATH) {
       if (req.method === "POST") {
         let path = "", content = "";
