@@ -329,7 +329,7 @@ export const UTC_PAGES = {
 <p>The value is an IANA time zone name (<code>Europe/Berlin</code>, <code>Asia/Tokyo</code>, …), not an abbreviation like EST, and daylight saving is handled for you. Many guides and answers online predate this and still say it's impossible.</p>
 <h2>Still true</h2><ul>
 <li>The shortest interval is every 5 minutes.</li>
-<li>Scheduled runs are often delayed when GitHub is busy, worst at the top of the hour. Pick an odd minute (<code>17 9 * * 1-5</code>).</li>
+<li>Scheduled runs start late when GitHub is busy: in Dec 2026, a median 8 min at :00, about 4 min at :41-:59, and 19 min at 00:00 UTC. For 9:00, <code>47 8 * * 1-5</code> starts at about 9:00 (<a href="https://unitwakes.dev/posts/how-late-do-scheduled-workflows-start/">data</a>).</li>
 <li>In public repos, scheduled workflows are disabled after 60 days without repository activity.</li>
 <li>No <code>@daily</code>-style macros: write the five fields.</li></ul>
 <h2>Without the timezone key: the UTC lines</h2>

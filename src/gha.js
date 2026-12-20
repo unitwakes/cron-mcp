@@ -18,8 +18,28 @@ const MACRO_EQ = { "@hourly": "0 * * * *", "@daily": "0 0 * * *", "@midnight": "
 function oddMinute(seed) {
   let h = 7;
   for (const ch of seed) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  const ok = [3, 4, 6, 7, 8, 9, 11, 12, 13, 14]; // close to the hour the user picked, not on a round number
+  // Second half of the hour, not a multiple of 5. Measured Dec 2026 (17k scheduled runs, unitwakes.dev/posts/how-late-do-scheduled-workflows-start/):
+  // each hour starts with a backlog; :41-:59 started a median 3.8 min late vs 8.2 at :00. Hashed so people don't herd onto one minute.
+  const ok = [41, 42, 43, 44, 46, 47, 48, 49, 51, 52, 53, 54, 56, 57, 58];
   return ok[h % ok.length];
+}
+
+// A better line for a minute-0 schedule: same practical start time, but in the calm second half of the PREVIOUS hour
+// ("0 9 * * *" -> "47 8 * * *"). Only when the hours are plain numbers and moving back an hour can't cross into another day
+// (hour 0 with a day-of-month/day-of-week/month restriction); otherwise just move the minute.
+function betterLine(expr) {
+  const f = expr.trim().split(/\s+/);
+  if (f.length !== 5 || f[0] !== "0") return null;
+  const m = oddMinute(expr);
+  if (/^\d+(,\d+)*$/.test(f[1])) {
+    const hs = f[1].split(",").map(Number);
+    const dayFree = f[2] === "*" && f[3] === "*" && f[4] === "*";
+    if (hs.every(h => h > 0) || dayFree) {
+      const prev = [...new Set(hs.map(h => (h + 23) % 24))].sort((a, b) => a - b);
+      return [m, prev.join(","), ...f.slice(2)].join(" ");
+    }
+  }
+  return [m, ...f.slice(1)].join(" ");
 }
 
 // Read one YAML scalar value the way GitHub's parser would (good enough for cron/timezone lines).
@@ -198,7 +218,7 @@ function checkOne(cronV, tzV, now, count) {
   else if (!cronV.quoted) r.warnings.push(`Quote the cron string (cron: "${expr}"). It works unquoted here, but "*"-first values break YAML and quoting is what GitHub's docs show.`);
   if (/^@/.test(expr)) {
     const eq = MACRO_EQ[expr.toLowerCase()];
-    r.errors.push(`GitHub Actions doesn't support ${expr}.${eq ? ` Write the five fields instead: "${eq}" (better: "${eq.replace(/^0 /, `${oddMinute(expr)} `)}", off the top of the hour).` : ""}`);
+    r.errors.push(`GitHub Actions doesn't support ${expr}.${eq ? ` Write the five fields instead: "${eq}" (better: "${betterLine(eq)}", which starts at about the same time, outside the start-of-hour backlog).` : ""}`);
     return r;
   }
   if (/[^\x20-\x7e]/.test(expr)) { r.errors.push("Contains a non-ASCII character (e.g. a non-breaking space or a smart quote). Retype it with plain spaces."); return r; }
@@ -213,8 +233,9 @@ function checkOne(cronV, tzV, now, count) {
   if (gap != null && gap < 5) r.errors.push(`Runs as often as every ${gap} minute${gap > 1 ? "s" : ""}, but GitHub's shortest interval is every 5 minutes, so you'll get fewer runs than this asks for. Use "*/5" or slower.`);
   // Minute 0 matters for hourly-or-slower schedules; "*/5" can't avoid :00 and isn't worse for it.
   if (c.min.set.has(0) && !/\//.test(f[0])) {
-    const better = f[0] === "0" ? [oddMinute(expr), ...f.slice(1)].join(" ") : null;
-    r.warnings.push(`Runs at minute 0. GitHub's docs say the start of every hour is peak load: scheduled runs get delayed then, and queued ones can be dropped.${better ? ` Shift it a few minutes, e.g. "${better}".` : " Move it off :00."}`);
+    const better = betterLine(expr);
+    const midnight = c.hour.set.has(0) && /^\d/.test(f[1]) && (!tzV || /^(UTC|Etc\/UTC|GMT)$/i.test(tzV.value.trim()));
+    r.warnings.push(`Runs at minute 0. GitHub's docs say the start of every hour is peak load. Measured (Dec 2026, 17k runs): every hour starts with a backlog, so :00 runs started a median 8 min late vs about 4 min for :41-:59${midnight ? ", and the 00:xx UTC hour is the worst of the day: 19 min late at 00:00 and 27 min for 00:01-00:20, so moving a few minutes later doesn't help" : ""}.${better ? ` Try "${better}"${better.split(" ")[1] !== f[1] ? ", the second half of the previous hour: it starts at about the same time" : ""}.` : " Move it to the second half of an hour."}`);
     if (better) r.suggestion = better;
   }
   let tz = "UTC";

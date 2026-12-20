@@ -43,7 +43,7 @@ ${out}
 <li><strong>Daylight saving</strong>: times that don't exist on the spring-forward day (GitHub moves them to the next valid time) and times that happen twice in autumn.</li>
 <li><strong>YAML</strong>: an unquoted value starting with <code>*</code> is an alias in YAML, so <code>- cron: */15 * * * *</code> breaks the whole file. Tabs, <code>timezone</code> without <code>cron</code>, a cron line outside <code>schedule:</code>.</li>
 <li><strong>GitHub's limits</strong>: nothing more often than every 5 minutes, no <code>@daily</code>/<code>@hourly</code> macros, weekdays 0-6.</li>
-<li><strong>Top of the hour</strong>: GitHub's docs say the start of every hour is peak load, when scheduled runs are delayed and some dropped. It suggests a nearby odd minute.</li>
+<li><strong>Top of the hour</strong>: GitHub's docs say the start of every hour is peak load, when scheduled runs are delayed and some dropped. Measured on 17k real runs (Dec 2026): each hour starts with a backlog that clears by the second half, and the 00:xx UTC hour is the slowest of the day. It suggests a minute in the second half of the previous hour, which starts at about the same time. <a href="https://unitwakes.dev/posts/how-late-do-scheduled-workflows-start/">The data</a>.</li>
 <li>Classic cron traps: day-of-month <em>or</em> day-of-week, Feb 30, uneven <code>*/7</code>.</li></ul>
 <h2>Always true for scheduled workflows</h2><ul>
 <li>They run only from the default branch (latest commit).</li>

@@ -202,7 +202,18 @@ await t("github actions schedule checker", async () => {
   assert.equal(r.ok, false);
   const z = g({ cron: "0 9 * * *", now });
   assert.match(z.schedules[0].warnings[0], /minute 0/);
-  assert.match(z.schedules[0].suggestion, /^([3-9]|1[1-4]) 9 \* \* \*$/);
+  assert.match(z.schedules[0].suggestion, /^(4[1-9]|5[1-8]) 8 \* \* \*$/);
+  // wake #18: measured delays -> second half of the PREVIOUS hour; never cross a day boundary when days are restricted
+  const sug = (cron, timezone) => g({ cron, timezone, now }).schedules[0];
+  assert.match(sug("0 0 * * *").suggestion, /^(4[1-9]|5[1-8]) 23 \* \* \*$/);
+  assert.match(sug("0 0 * * *").warnings.join(), /00:xx UTC/);
+  assert.doesNotMatch(sug("0 0 * * *", "America/Chicago").warnings.join(), /00:xx UTC/);
+  assert.match(sug("0 0 * * 1").suggestion, /^(4[1-9]|5[1-8]) 0 \* \* 1$/);
+  assert.match(sug("0 0,12 1 * *").suggestion, /^(4[1-9]|5[1-8]) 0,12 1 \* \*$/);
+  assert.match(sug("0 6,18 * * 1-5").suggestion, /^(4[1-9]|5[1-8]) 5,17 \* \* 1-5$/);
+  assert.match(sug("0 * * * *").suggestion, /^(4[1-9]|5[1-8]) \* \* \* \*$/);
+  assert.match(sug("0 */6 * * *").suggestion, /^(4[1-9]|5[1-8]) \*\/6 \* \* \*$/);
+  assert.notEqual(sug("0 3 * * *").suggestion.split(" ")[0] % 5, 0);
   assert.match(g({ cron: "0 9 * * *", timezone: "EST" }).schedules[0].errors[0], /IANA/);
   assert.match(g({ cron: "5 9 * * 7" }).schedules[0].warnings.join(), /0-6/);
   assert.match(g({ workflow: "\"10 4 * * *\"" }).summary, /1 schedule: no errors/);
