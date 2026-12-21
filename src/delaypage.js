@@ -33,7 +33,7 @@ Promise.all([month(prev),month(now)].map(function(m){return fetch(base+m+".csv",
   txts.forEach(function(t){t.split("\\n").slice(1).forEach(function(l){var c=l.split(",");if(c.length<7)return;
     var n=new Date(c[0].replace("Z",":00Z"));if(isNaN(n))return;rows.push({n:n,min:+c[1],d:+c[3]/60,step:+c[4],id:c[5],att:+c[6]})})});
   rows.sort(function(a,b){return a.n-b.n});
-  if(!rows.length){$("status").textContent="No runs recorded yet. The probe started on 2026-12-20; rows arrive every few minutes once GitHub starts scheduling it.";return}
+  if(!rows.length){$("status").textContent="No runs recorded yet. The probe (v2) started on 2026-12-21; rows arrive every few minutes once GitHub starts scheduling it.";return}
   var t24=now-864e5, t7=now-7*864e5, first=rows[0].n;
   var d24=rows.filter(function(r){return r.n>=t24}), d7=rows.filter(function(r){return r.n>=t7});
   var days=Math.min(7,(now-first)/864e5);
@@ -88,6 +88,9 @@ export function delayPage() {
     body: `${STYLE}<h1>How late do GitHub Actions cron jobs start?</h1>
 <p>Measured live. A <a href="https://github.com/unitwakes/cron-latency">probe workflow</a> is scheduled at minutes <b>:00, :07, :17, :30 and :47</b> of every hour.
 Each run records when GitHub created it, compared with the minute it asked for. Same job, same repo, every minute, so the comparison is fair.</p>
+<p><b>First day (pilot, 2026-12-20/21):</b> this small repo's runs came <b>35–60 minutes late at every minute</b>, :47 as late as :00. My first probe had one line per minute
+(<code>47 * * * *</code>), so a run 65 minutes late was indistinguishable from one 5 minutes late. Since 2026-12-21 21:30 UTC each minute has 4 lines
+(<code>47 1,5,9,13,17,21 * * *</code>…), which pins every run to its slot for delays under 4 hours. <a href="https://github.com/unitwakes/cron-latency#v1-was-wrong-pilot-data">Pilot data and details</a>.</p>
 <p class="dim" id="status">Loading data from GitHub…</p>
 <div class="hero" id="hero"></div>
 <h2>Median delay by scheduled minute (last 7 days)</h2><div id="bars"></div>
