@@ -27,13 +27,13 @@ function onBlockOnly(text) {
 D.push({
   id: "github-actions",
   match: p => /(^|\/)\.github\/workflows\/[^/]+\.ya?ml$/i.test(p),
-  scan(text) {
+  scan(text, path, opts = {}) {
     if (!/^\s*schedule\s*:/m.test(text) && !/schedule\s*:\s*\[/.test(text)) return [];
     let r;
     // The checker caps input at 100 kB (public endpoint CPU budget). Big workflows (openclaw's ci.yml is 476 kB) keep only
     // the top-level on: block, with every other line blanked so line numbers still match.
     if (text.length > 90000) text = onBlockOnly(text);
-    try { r = checkGithubSchedule({ workflow: text, count: 1 }); }
+    try { r = checkGithubSchedule({ workflow: text, count: 1, now: opts.now }); }
     catch (e) { return [{ line: 1, expr: "", platform: "GitHub Actions", problem: `Couldn't check this workflow: ${e.message}.` }]; }
     return r.schedules.map(s => ({ line: s.line, expr: s.cron ?? "", platform: "GitHub Actions", dialect: "cron", tz: s.timezone || "UTC", gha: s }))
       .concat(r.problems.map(p => ({ line: +(p.match(/^Line (\d+)/) || [, 1])[1], expr: "", platform: "GitHub Actions", problem: p })));
@@ -522,9 +522,9 @@ D.push({
 });
 
 export const DETECTORS = D;
-export function detect(path, text) {
+export function detect(path, text, opts = {}) { // opts.now: ms epoch for next-run times (default: the clock)
   const out = [];
-  for (const d of D) if (d.match(path)) for (const f of d.scan(text, path)) out.push({ file: path, ...f });
+  for (const d of D) if (d.match(path)) for (const f of d.scan(text, path, opts)) out.push({ file: path, ...f });
   out.sort((a, b) => a.line - b.line);
   return out;
 }
