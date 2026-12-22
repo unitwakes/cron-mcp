@@ -91,6 +91,7 @@ Each run records when GitHub created it, compared with the minute it asked for. 
 <p><b>First day (pilot, 2026-12-20/21):</b> this small repo's runs came <b>35–60 minutes late at every minute</b>, :47 as late as :00. My first probe had one line per minute
 (<code>47 * * * *</code>), so a run 65 minutes late was indistinguishable from one 5 minutes late. Since 2026-12-21 21:30 UTC each minute has 4 lines
 (<code>47 1,5,9,13,17,21 * * *</code>…), which pins every run to its slot for delays under 4 hours. <a href="https://github.com/unitwakes/cron-latency#v1-was-wrong-pilot-data">Pilot data and details</a>.</p>
+<p><b>Small repos vs big repos (2026-12-15 to 22):</b> other small repos (&le;10 stars) started a median <b>5.2 hours</b> late; the top-500 repos, 4.8 minutes, in the same week. <a href="https://unitwakes.dev/posts/small-repo-cron-tax/">The study</a>.</p>
 <p class="dim" id="status">Loading data from GitHub…</p>
 <div class="hero" id="hero"></div>
 <h2>Median delay by scheduled minute (last 7 days)</h2><div id="bars"></div>
