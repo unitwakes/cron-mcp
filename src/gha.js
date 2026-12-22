@@ -263,6 +263,7 @@ function checkOne(cronV, tzV, now, count) {
 const GENERAL = [
   "Scheduled workflows only run from the workflow file on the default branch (latest commit). Editing it on another branch does nothing until merged.",
   "Runs can be delayed during busy periods, and some queued runs dropped. Don't rely on exact times; make jobs safe to skip or repeat.",
+  "Small repos wait much longer: in a Dec 2026 sample, daily jobs in repos with <=10 stars started a median 5.2 hours late (top-500 repos: 5 minutes), whatever the minute. If the time matters, trigger workflow_dispatch from an external cron (https://unitwakes.dev/posts/small-repo-cron-tax/).",
   "In a public repository, scheduled workflows are disabled automatically after 60 days without repository activity. Re-enable them in the Actions tab.",
   "With several cron lines in one workflow, github.event.schedule tells you which one fired.",
   "Need to know when a scheduled run didn't happen? Ping a dead-man's switch at the end of the job (e.g. lastping: https://github.com/unitwakes/lastping).",
