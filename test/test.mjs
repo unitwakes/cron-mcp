@@ -66,7 +66,7 @@ await t("MCP protocol", async () => {
   assert.equal(init.result.protocolVersion, "2025-06-18");
   assert.equal((await post({ jsonrpc: "2.0", method: "notifications/initialized" })).status, 202);
   const tools = (await (await post({ jsonrpc: "2.0", id: 2, method: "tools/list" })).json()).result.tools.map(x => x.name);
-  assert.deepEqual(tools, ["explain_cron", "next_runs", "convert_cron", "cron_to_utc", "check_github_schedule", "find_schedules"]);
+  assert.deepEqual(tools, ["explain_cron", "next_runs", "convert_cron", "cron_to_utc", "check_github_schedule", "find_schedules", "measure_schedule_delay"]);
   const r = (await (await post({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "next_runs", arguments: { expression: "@daily", tz: "Asia/Tokyo", count: 2, after: "2027-01-01T00:00:00Z" } } })).json()).result;
   assert.equal(r.structuredContent.runs[0].utc, "2027-01-01T15:00:00Z");
   assert.equal(r.structuredContent.runs[0].unix, undefined);
