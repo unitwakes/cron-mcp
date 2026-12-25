@@ -140,7 +140,7 @@ await t("schedule pages, sitemap, robots", async () => {
   for (const slug of Object.keys(SPECIAL)) assert.equal((await get("/" + slug)).status, 200, slug);
   assert.equal((await get("/nope-nope")).status, 404);
   const sm = await (await get("/sitemap.xml")).text();
-  assert.equal((sm.match(/<loc>/g) || []).length, 12 + COMMON.length + Object.keys(SPECIAL).length);
+  assert.equal((sm.match(/<loc>/g) || []).length, 13 + COMMON.length + Object.keys(SPECIAL).length);
   assert.match(await (await get("/robots.txt")).text(), /Sitemap:/);
   assert.equal((await (await get("/api/convert?s=@daily")).json()).systemd.OnCalendar[0], "*-*-* 00:00:00");
   assert.equal(new Set(COMMON.map(c => c[0])).size, COMMON.length);
@@ -336,4 +336,16 @@ console.log(`\n${pass} passed`);
   assert.equal(r.schedules[1].next, "2026-12-19T01:30:00Z");
   assert.throws(() => findSchedules({ files: [] }), /files/);
   console.log("ok find_schedules");
+}
+// measure_delay (wake #23)
+{
+  const { measureDelay } = await import("../src/lag.js");
+  const r = measureDelay({ crons: ["0 5 * * *"], runs: ["2026-12-20T05:03:00Z", "2026-12-21T10:30:00Z", "2026-12-23T05:10:00Z", "2026-12-19T04:00:00Z"], since: "2026-12-19T12:00:00Z" });
+  assert.deepEqual(r.delays_min, [3, 330, 10]); assert.equal(r.ignored_before_edit, 1); assert.equal(r.skipped_slots, 1);
+  const tz = measureDelay({ workflow: 'on:\n  schedule:\n    - cron: "0 9 * * *"\n      timezone: America/New_York\n', runs: ["2026-12-21T14:20:00Z", "2026-12-22T14:05:00Z"] });
+  assert.deepEqual(tz.delays_min, [20, 5]);
+  const dense = measureDelay({ crons: ["*/10 * * * *"], runs: ["2026-12-21T00:09:00Z", "2026-12-21T00:19:00Z", "2026-12-21T00:28:00Z"] });
+  assert.equal(dense.tier, "unclear");
+  assert.throws(() => measureDelay({ crons: ["0 5 * * *"], runs: [] }));
+  console.log("ok - measure_delay");
 }

@@ -10,9 +10,11 @@ import { findSchedules } from "./findschedules.js";
 import { scanPage, SCAN_PATH } from "./scanpage.js";
 import { delayPage, DELAY_PATH } from "./delaypage.js";
 import { ghaPage, GHA_PATH } from "./ghapage.js";
+import { lagPage, LAG_PATH } from "./lagpage.js";
+import { measureDelay } from "./lag.js";
 import { layout, utcPage, schedulePage, sitemap, commonList, conversionTable, runsBlock, esc, SITE, COMMON } from "./pages.js";
 
-const VERSION = "1.5.0";
+const VERSION = "1.6.0";
 const INDEXNOW_KEY = "bd72463115d224cfab92fa142619b144";
 const VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const REPO = "https://github.com/unitwakes/cron-mcp";
@@ -94,15 +96,33 @@ const TOOLS = [
     },
     annotations: { readOnlyHint: true, openWorldHint: false, idempotentHint: true },
   },
+  {
+    name: "measure_schedule_delay",
+    title: "Measure how late a GitHub Actions schedule really ran",
+    description: "Give a workflow file's text and the created_at times of its 'schedule' runs (GET /repos/{owner}/{repo}/actions/workflows/{file}/runs?event=schedule), optionally the file's last commit time; returns each run's delay vs the cron slot it belongs to (timezone: honoured), median / 90th percentile / worst, share within 20 min, skipped slots, and a tier: fast (median <= 15 min, like big repos), slow, hours (the small-repo tier: measured Dec 2026 median 5.2 h), or unclear (schedule fires too often to tell a late run from the next slot). Runs before 'since' are ignored. Browser version: https://cron.unitwakes.dev/github-cron-delay-checker",
+    inputSchema: {
+      type: "object",
+      properties: {
+        workflow: { type: "string", description: "Workflow file text (its on.schedule lines are used)." },
+        crons: { type: "array", items: { type: "string" }, description: "Instead of workflow: the cron lines." },
+        timezone: { type: "string", description: "With crons: IANA zone they run in (default UTC)." },
+        runs: { type: "array", items: { type: "string" }, description: "created_at of each scheduled run (first attempts), ISO 8601. Max 1000." },
+        since: { type: "string", description: "Optional: when the workflow file last changed; earlier runs are ignored." },
+      },
+      required: ["runs"],
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false, idempotentHint: true },
+  },
 ];
 
-const INSTRUCTIONS = "Use explain_cron to check what a cron expression really means before giving it to a user, next_runs to get exact fire times (time zones and DST included) instead of computing them yourself, convert_cron when the schedule is going into systemd, EventBridge, Quartz, Spring or Cloudflare, cron_to_utc when someone wants a local time (\"9 AM New York\") on a UTC-only scheduler, check_github_schedule for GitHub Actions workflows, and find_schedules to inventory every scheduled job in a repo's files (any platform). explain_cron and next_runs also read AWS cron(), Quartz and Spring expressions and L/W/#; the other tools take standard 5-field Vixie cron.";
+const INSTRUCTIONS = "Use explain_cron to check what a cron expression really means before giving it to a user, next_runs to get exact fire times (time zones and DST included) instead of computing them yourself, convert_cron when the schedule is going into systemd, EventBridge, Quartz, Spring or Cloudflare, cron_to_utc when someone wants a local time (\"9 AM New York\") on a UTC-only scheduler, check_github_schedule for GitHub Actions workflows, find_schedules to inventory every scheduled job in a repo's files (any platform), and measure_schedule_delay to see how late a GitHub schedule actually ran from its run history. explain_cron and next_runs also read AWS cron(), Quartz and Spring expressions and L/W/#; the other tools take standard 5-field Vixie cron.";
 
 const result = obj => ({ content: [{ type: "text", text: JSON.stringify(obj, null, 2) }], structuredContent: obj });
 const toolError = msg => ({ content: [{ type: "text", text: msg }], isError: true });
 
 function callTool(name, a) {
   try {
+    if (name === "measure_schedule_delay") return result(measureDelay(a));
     if (name === "find_schedules") return result(findSchedules({ files: a.files, tz: a.tz }));
     if (name === "check_github_schedule") {
       if (typeof a.workflow !== "string" && typeof a.cron !== "string") return toolError('Give "workflow" (the YAML text) or "cron" (one expression).');
@@ -221,6 +241,13 @@ export default {
       if (body.length > 400000) return json({ error: "body too long" }, 413);
       try { return json(findSchedules(JSON.parse(body))); } catch (e) { return json({ error: e.message }, 400); }
     }
+    if (url.pathname === "/api/delay") {
+      if (req.method !== "POST") return json({ error: 'POST JSON {"workflow": "<workflow file text>", "runs": ["<created_at>", ...], "since"?: "<file last changed>"}' }, 405);
+      const body = await req.text();
+      if (body.length > 200000) return json({ error: "body too long" }, 413);
+      try { return json(measureDelay(JSON.parse(body))); } catch (e) { return json({ error: e.message }, 400); }
+    }
+    if (url.pathname === LAG_PATH) return new Response(lagPage(), { headers: { "content-type": "text/html;charset=utf-8", "cache-control": "public, max-age=300" } });
     if (url.pathname === DELAY_PATH) return new Response(delayPage(), { headers: { "content-type": "text/html;charset=utf-8", "cache-control": "public, max-age=300" } });
     if (url.pathname === SCAN_PATH) {
       if (req.method === "POST") {

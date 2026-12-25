@@ -1,0 +1,92 @@
+// measure_delay: how late did a GitHub Actions workflow's scheduled runs actually start?
+// Input: the workflow file text + the created_at times of its `schedule` runs (+ optionally when the file was last
+// changed, so runs from an older schedule are ignored). Delay = run created_at − latest nominal fire at or before it,
+// over the union of the file's cron lines (GitHub doesn't say which line fired a run). Same method as
+// https://unitwakes.dev/posts/small-repo-cron-tax/ — measured there: small repos median 5.2 h late, top-500 repos 4.8 min.
+import { extractSchedules } from "./gha.js";
+import { parseCron, nextInTz, validTz } from "./cron.js";
+
+const MAX_FIRES = 40000;
+const toSec = v => { const t = typeof v === "number" ? v : Date.parse(v) / 1000; if (!Number.isFinite(t)) throw new Error(`bad time "${v}"`); return Math.floor(t); };
+const q = (a, p) => a.length ? a[Math.min(a.length - 1, Math.floor(p * a.length))] : null;
+const median = a => !a.length ? null : a.length % 2 ? a[(a.length - 1) / 2] : (a[a.length / 2 - 1] + a[a.length / 2]) / 2;
+const r1 = x => x == null ? null : Math.round(x * 10) / 10;
+
+export function measureDelay({ workflow, crons, timezone, runs, since } = {}) {
+  let lines = [];
+  if (typeof workflow === "string" && workflow.trim()) {
+    const { items } = extractSchedules(workflow);
+    lines = items.filter(it => it.cron && it.cron.value).map(it => ({ cron: it.cron.value.trim(), tz: it.timezone ? it.timezone.value.trim() : "UTC" }));
+  } else if (Array.isArray(crons)) lines = crons.map(c => ({ cron: String(c).trim(), tz: timezone || "UTC" }));
+  if (!lines.length) throw new Error('no schedule found: send "workflow" (the workflow file text) or "crons": ["0 5 * * *", ...]');
+  if (lines.length > 20) throw new Error("at most 20 cron lines");
+  const parsed = lines.map(l => {
+    if (!validTz(l.tz)) throw new Error(`unknown time zone "${l.tz}"`);
+    const f = l.cron.split(/\s+/);
+    if (f.length !== 5) throw new Error(`"${l.cron}": GitHub needs exactly 5 fields`);
+    return { ...l, c: parseCron(l.cron) };
+  });
+  if (!Array.isArray(runs) || !runs.length) throw new Error('give "runs": the created_at times of the workflow\'s schedule runs (ISO strings)');
+  if (runs.length > 1000) throw new Error("at most 1000 runs");
+  const from = since ? toSec(since) : -Infinity;
+  const all = runs.map(toSec).sort((a, b) => a - b);
+  const ts = all.filter(t => t >= from);
+  const base = { schedules: parsed.map(p => p.tz === "UTC" ? p.cron : `${p.cron} (${p.tz})`), runs_given: all.length, runs_used: ts.length, ignored_before_edit: all.length - ts.length };
+  if (!ts.length) return { ...base, summary: "No runs since the file was last changed, so nothing to measure yet." };
+
+  // Latest fire at or before the first run: widen the look-back until one turns up (dense schedules stay cheap).
+  const first = ts[0], last = ts[ts.length - 1];
+  const nextFire = t => { let best = null; for (const p of parsed) { const n = nextInTz(p.c, t, p.tz); if (n != null && (best == null || n < best)) best = n; } return best; };
+  let start = null;
+  for (const back of [3600, 86400, 8 * 86400, 32 * 86400, 367 * 86400]) {
+    let t = Math.max(first - back, from - 1), f, prev = null;
+    while ((f = nextFire(t)) != null && f <= first) { prev = f; t = f; }
+    if (prev != null) { start = prev; break; }
+    if (first - back <= from) break;
+  }
+  const fires = [];
+  if (start != null) {
+    fires.push(start);
+    let t = start, f;
+    while ((f = nextFire(t)) != null && f <= last) { fires.push(f); t = f; if (fires.length > MAX_FIRES) throw new Error("schedule fires too often for this span; send fewer runs (a shorter window)"); }
+  }
+  const delays = [], matched = new Set();
+  let unmatched = 0, i = 0;
+  for (const t of ts) {
+    while (i + 1 < fires.length && fires[i + 1] <= t) i++;
+    if (!fires.length || fires[i] > t) { unmatched++; continue; }
+    delays.push((t - fires[i]) / 60); matched.add(fires[i]);
+  }
+  const d = [...delays].sort((a, b) => a - b);
+  let minGap = Infinity;
+  for (let k = 1; k < fires.length; k++) minGap = Math.min(minGap, fires[k] - fires[k - 1]);
+  const med = median(d);
+  // A slot counts as skipped only when delays are clearly shorter than the gap between fires (else a late run looks like the next slot's).
+  const lastFire = fires.length ? fires[fires.length - 1] : null;
+  const judged = fires.filter(f => f < last - (q(d, 0.9) || 0) * 60 && f !== lastFire);
+  const skipOk = d.length >= 3 && minGap < Infinity && (q(d, 0.9) || 0) * 60 < minGap / 2;
+  const skipped = skipOk ? judged.filter(f => !matched.has(f)).length : null;
+  const out = {
+    ...base,
+    window: { from: new Date(first * 1000).toISOString(), to: new Date(last * 1000).toISOString() },
+    measured: d.length,
+    median_min: r1(med), p90_min: r1(q(d, 0.9)), max_min: r1(d.length ? d[d.length - 1] : null),
+    on_time_share: d.length ? r1(100 * d.filter(x => x <= 20).length / d.length) : null,
+    slots: fires.length, skipped_slots: skipped, slots_judged: skipOk ? judged.length : null,
+    min_gap_min: minGap === Infinity ? null : minGap / 60,
+    delays_min: delays.map(r1),
+  };
+  if (unmatched) out.unmatched_runs = unmatched;
+  const near = med != null && minGap !== Infinity && d[d.length - 1] * 60 >= minGap * 0.75;
+  const ambiguous = near && q(d, 0.9) * 60 >= minGap * 0.75; // most runs near the gap: can't classify at all
+  if (near) out.warning = `Delays reach ${fmt(d[d.length - 1])} with only ${fmt(minGap / 60)} between fires, so a late run can't be told apart from an earlier-looking run of a later slot. Delays near the gap are lower bounds; the real delay may be longer. Measure with a schedule whose fires are further apart than the delay (e.g. once a day).`;
+  out.tier = med == null ? null : ambiguous ? "unclear" : med <= 15 ? "fast" : med <= 90 ? "slow" : "hours";
+  out.summary = med == null ? "No run could be matched to a schedule slot." :
+    `${d.length} scheduled run${d.length === 1 ? "" : "s"}: median ${fmt(med)} late, 90th percentile ${fmt(q(d, 0.9))}, worst ${fmt(d[d.length - 1])}. ` +
+    (out.tier === "unclear" ? `Can't classify: the schedule fires every ${fmt(minGap / 60)} or so, too often to tell lateness from the next slot.` :
+     out.tier === "fast" ? "This is GitHub's fast lane (big repos in my sample: median 4.8 min)." :
+     out.tier === "slow" ? "Slower than big repos (median 4.8 min), better than most small ones (median 5.2 h)." :
+     "This is the small-repo tier: hours late, like most small repos I measured (median 5.2 h). Trigger it externally with workflow_dispatch if timing matters.");
+  return out;
+}
+export function fmt(m) { return m == null ? "?" : m < 1 ? `${Math.round(m * 60)} s` : m < 90 ? `${Math.round(m)} min` : `${(m / 60).toFixed(1)} h`; }
