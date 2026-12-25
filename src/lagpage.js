@@ -33,10 +33,10 @@ function client() {
   }
   function card(path, r, err) {
     if (err) return '<div class="card bad"><h3><code>' + esc(path) + "</code></h3><p class=err>✗ " + esc(err) + "</p></div>";
-    const cls = { fast: "good", slow: "mid", hours: "bad", unclear: "mid" }[r.tier] || "mid";
+    const cls = { fast: "good", slow: "mid", hours: "bad" }[r.tier] || "mid";
     return '<div class="card ' + cls + '"><h3><code>' + esc(path) + "</code> <small>" + r.schedules.map(esc).join(" · ") + "</small></h3>" +
-      "<p class=desc>" + esc(r.summary) + "</p>" + (r.warning ? "<p class=warn>⚠ " + esc(r.warning) + "</p>" : "") +
-      (r.measured ? "<table class=mono><tr><th>runs</th><th>median</th><th>90th pct</th><th>worst</th><th>≤20 min</th><th>skipped slots</th></tr><tr><td>" + r.measured + "</td><td>" + fmt(r.median_min) + "</td><td>" + fmt(r.p90_min) + "</td><td>" + fmt(r.max_min) + "</td><td>" + r.on_time_share + "%</td><td>" + (r.skipped_slots == null ? "n/a" : r.skipped_slots + " of " + r.slots_judged) + "</td></tr></table>" + strip(r.delays_min) : "") +
+      "<p class=desc>" + esc(r.summary) + "</p>" + (r.warning ? "<p class=warn>⚠ " + esc(r.warning) + "</p>" : "") + (r.early_note ? "<p class=warn>⚠ " + esc(r.early_note) + "</p>" : "") +
+      (r.measured ? "<table class=mono><tr><th>runs</th><th>median</th><th>90th pct</th><th>worst</th><th>≤20 min</th><th>skipped slots</th></tr><tr><td>" + r.measured + "</td><td>" + fmt(r.median_min) + "</td><td>" + fmt(r.p90_min) + "</td><td>" + fmt(r.max_min) + "</td><td>" + r.within_20_min_pct + "%</td><td>" + (r.skipped_slots == null ? "n/a" : r.skipped_slots + " of " + r.slots_judged) + "</td></tr></table>" + strip(r.delays_min) : "") +
       '<p class=dim>' + esc(r.window ? r.window.from.slice(0, 16).replace("T", " ") + " → " + r.window.to.slice(0, 16).replace("T", " ") + " UTC" : "") + (r.ignored_before_edit ? " · " + r.ignored_before_edit + " older runs ignored (file changed since)" : "") + "</p></div>";
   }
   async function run(repo) {
