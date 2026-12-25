@@ -4,9 +4,9 @@
 // over the union of the file's cron lines (GitHub doesn't say which line fired a run). Same method as
 // https://unitwakes.dev/posts/small-repo-cron-tax/ — measured there: small repos median 5.2 h late, top-500 repos 4.8 min.
 import { extractSchedules } from "./gha.js";
-import { parseCron, nextInTz, validTz, hasExtensions } from "./cron.js";
+import { parseCron, nextCron, tzOffset, validTz, hasExtensions } from "./cron.js";
 
-const MAX_FIRES = 40000;
+const MAX_FIRES = 40000, MAX_RUNS = 300; // only the latest MAX_RUNS runs are used
 const toSec = v => { const t = typeof v === "number" ? v : Date.parse(v) / 1000; if (!Number.isFinite(t)) throw new Error(`bad time "${v}"`); return Math.floor(t); };
 const q = (a, p) => a.length ? a[Math.min(a.length - 1, Math.floor(p * a.length))] : null;
 const median = a => !a.length ? null : a.length % 2 ? a[(a.length - 1) / 2] : (a[a.length / 2 - 1] + a[a.length / 2]) / 2;
@@ -32,21 +32,34 @@ export function measureDelay({ workflow, crons, timezone, runs, since } = {}) {
   if (runs.length > 1000) throw new Error("at most 1000 runs");
   let from = -Infinity;
   if (since) { try { from = toSec(since); } catch { throw new Error(`"since": bad time "${since}" (use ISO 8601, e.g. 2026-12-01T00:00:00Z)`); } }
-  const all = [...new Set(runs.map(toSec))].sort((a, b) => a - b);
+  const all = [...new Set(runs.map(toSec))].sort((a, b) => a - b).slice(-MAX_RUNS); // CPU: Workers free plan = 10 ms
   const ts = all.filter(t => t >= from);
   const base = { schedules: parsed.map(p => p.tz === "UTC" ? p.cron : `${p.cron} (${p.tz})`), runs_given: all.length, runs_used: ts.length, ignored_before_edit: all.length - ts.length };
   if (!ts.length) return { ...base, summary: "No runs since the file was last changed, so nothing to measure yet." };
 
   // Latest fire at or before the first run: widen the look-back until one turns up (dense schedules stay cheap).
   const first = ts[0], last = ts[ts.length - 1];
+  // Next fire strictly after t. Local wall times are mapped to every UTC instant they occur at (both on a fall-back
+  // day); a wall time that doesn't exist (spring-forward gap) maps to the same wall time on the old offset, i.e. 1 h later.
+  const nextLocal = (p, t) => {
+    if (p.tz === "UTC") return nextCron(p.c, t);
+    let wall = t + tzOffset(p.tz, t) - 3600, best = null;
+    for (let k = 0; k < 200; k++) {
+      const W = nextCron(p.c, wall);
+      if (W == null) return best;
+      const offs = [...new Set([tzOffset(p.tz, W - 50400), tzOffset(p.tz, W + 50400)])];
+      let us = offs.map(o => W - o).filter(u => tzOffset(p.tz, u) + u === W);
+      if (!us.length) us = [W - tzOffset(p.tz, W - 50400)];
+      for (const u of us) if (u > t && (best == null || u < best)) best = u;
+      // In a repeated (fall-back) hour a later wall time can be an earlier instant: scan one more hour of wall time.
+      if (best != null && W > best + tzOffset(p.tz, best) + 3600) return best;
+      wall = W;
+    }
+    return best;
+  };
   const nextFire = t => {
     let best = null;
-    for (const p of parsed) {
-      let n = nextInTz(p.c, t, p.tz);
-      for (let k = 1; n != null && n <= t && k <= 4; k++) n = nextInTz(p.c, t + k * 3600, p.tz); // DST gap: local time that doesn't exist
-      if (n != null && n <= t) n = null;
-      if (n != null && (best == null || n < best)) best = n;
-    }
+    for (const p of parsed) { const n = nextLocal(p, t); if (n != null && (best == null || n < best)) best = n; }
     return best;
   };
   let start = null;
@@ -98,10 +111,11 @@ export function measureDelay({ workflow, crons, timezone, runs, since } = {}) {
   const ambiguous = near && q(d, 0.9) * 60 >= minGap * 0.75; // most runs near the gap: can't classify at all
   if (near) out.warning = `Delays reach ${fmt(d[d.length - 1])} with only ${fmt(minGap / 60)} between fires, so a late run can't be told apart from an earlier-looking run of a later slot. Delays near the gap are lower bounds; the real delay may be longer. Measure with a schedule whose fires are further apart than the delay (e.g. once a day).`;
   const few = d.length < 3;
-  out.tier = med == null ? null : few ? "too few runs" : ambiguous ? "unclear" : med <= 15 ? "fast" : med <= 90 ? "slow" : "hours";
+  const sparse = skipped != null && out.slots_judged >= 4 && skipped > out.slots_judged / 2;
+  out.tier = med == null ? null : few ? "too few runs" : sparse ? "skipping" : ambiguous ? "unclear" : med <= 15 ? "fast" : med <= 90 ? "slow" : "hours";
   out.summary = med == null ? "No run could be matched to a schedule slot." :
     `${d.length} scheduled run${d.length === 1 ? "" : "s"}: median ${fmt(med)} late, 90th percentile ${fmt(q(d, 0.9))}, worst ${fmt(d[d.length - 1])}. ` +
-    (few ? "Too few runs to say which tier this is. " : "") + (few ? "" : out.tier === "unclear" ? `Can't classify: the schedule fires every ${fmt(minGap / 60)} or so, too often to tell lateness from the next slot.` :
+    (few ? "Too few runs to say which tier this is. " : "") + (few ? "" : sparse ? "Most slots never ran at all, so the runs that did are a poor guide; GitHub is dropping this schedule." : out.tier === "unclear" ? `Can't classify: the schedule fires every ${fmt(minGap / 60)} or so, too often to tell lateness from the next slot.` :
      out.tier === "fast" ? "This is GitHub's fast lane (big repos in my sample: median 4.8 min)." :
      out.tier === "slow" ? "Slower than big repos (median 4.8 min), better than most small ones (median 5.2 h)." :
      "This is the small-repo tier: hours late, like most small repos I measured (median 5.2 h). Trigger it externally with workflow_dispatch if timing matters.");

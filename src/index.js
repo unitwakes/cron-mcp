@@ -106,7 +106,7 @@ const TOOLS = [
         workflow: { type: "string", description: "Workflow file text (its on.schedule lines are used)." },
         crons: { type: "array", items: { type: "string" }, description: "Instead of workflow: the cron lines." },
         timezone: { type: "string", description: "With crons: IANA zone they run in (default UTC)." },
-        runs: { type: "array", items: { type: "string" }, description: "created_at of each scheduled run (first attempts), ISO 8601. Max 1000." },
+        runs: { type: "array", items: { type: "string" }, description: "created_at of each scheduled run (first attempts), ISO 8601. Max 1000; only the latest 300 are used." },
         since: { type: "string", description: "Optional: when the workflow file last changed; earlier runs are ignored." },
       },
       required: ["runs"],
