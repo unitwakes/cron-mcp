@@ -347,5 +347,10 @@ console.log(`\n${pass} passed`);
   const dense = measureDelay({ crons: ["*/10 * * * *"], runs: ["2026-12-21T00:09:00Z", "2026-12-21T00:19:00Z", "2026-12-21T00:28:00Z"] });
   assert.equal(dense.tier, "unclear");
   assert.throws(() => measureDelay({ crons: ["0 5 * * *"], runs: [] }));
+  const runs = [];
+  for (let d = 1; d <= 10; d++) { runs.push(`2026-12-${String(d).padStart(2, "0")}T05:07:00Z`); if (d % 4 === 0) runs.push(`2026-12-${String(d).padStart(2, "0")}T17:20:00Z`); }
+  const two = measureDelay({ crons: ["0 5 * * *", "0 17 * * *"], runs });
+  assert.deepEqual(two.by_slot.map(b => [b.slot, b.expected, b.ran]), [["05:00", 9, 9], ["17:00", 9, 2]]);
+  assert.match(two.slot_note, /17:00/); assert.equal(two.slot_timeline[1].delay_min, null);
   console.log("ok - measure_delay");
 }

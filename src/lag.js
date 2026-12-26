@@ -75,7 +75,7 @@ export function measureDelay({ workflow, crons, timezone, runs, since } = {}) {
     let t = start, f;
     while ((f = nextFire(t)) != null && f <= last) { fires.push(f); t = f; if (fires.length > MAX_FIRES) throw new Error("schedule fires too often for this span; send fewer runs (a shorter window)"); }
   }
-  const delays = [], matched = new Set();
+  const delays = [], matched = new Map();
   let unmatched = 0, early = 0, i = 0;
   for (const t of ts) {
     while (i + 1 < fires.length && fires[i + 1] <= t) i++;
@@ -83,7 +83,7 @@ export function measureDelay({ workflow, crons, timezone, runs, since } = {}) {
     const delay = (t - fires[i]) / 60, ahead = i + 1 < fires.length ? (fires[i + 1] - t) / 60 : (nextFire(t) - t) / 60;
     // GitHub never fires early: a run just before a slot after a long "delay" means an old schedule or a DST shift, not lateness.
     if (delay > 120 && ahead < 0.05 * delay) { early++; continue; }
-    delays.push(delay); matched.add(fires[i]);
+    delays.push(delay); if (!matched.has(fires[i])) matched.set(fires[i], delay);
   }
   const d = [...delays].sort((a, b) => a - b);
   let minGap = Infinity;
@@ -91,7 +91,7 @@ export function measureDelay({ workflow, crons, timezone, runs, since } = {}) {
   const med = median(d);
   // A slot counts as skipped only when delays are clearly shorter than the gap between fires (else a late run looks like the next slot's).
   const lastFire = fires.length ? fires[fires.length - 1] : null;
-  const firstMatched = matched.size ? Math.min(...matched) : Infinity;
+  const firstMatched = matched.size ? Math.min(...matched.keys()) : Infinity;
   const judged = fires.filter(f => f >= firstMatched && f < last - (q(d, 0.9) || 0) * 60 && f !== lastFire);
   const skipOk = d.length >= 3 && minGap < Infinity && (q(d, 0.9) || 0) * 60 < minGap / 2;
   const skipped = skipOk ? judged.filter(f => !matched.has(f)).length : null;
@@ -105,6 +105,22 @@ export function measureDelay({ workflow, crons, timezone, runs, since } = {}) {
     min_gap_min: minGap === Infinity ? null : minGap / 60,
     delays_min: delays.map(r1),
   };
+  if (skipOk) {
+    // Slot-indexed views: a slot that never ran shows up as a gap even when the median looks clean.
+    out.slot_timeline = judged.slice(-120).map(f => ({ slot: new Date(f * 1000).toISOString().slice(0, 16) + "Z", delay_min: matched.has(f) ? r1(matched.get(f)) : null }));
+    const tz0 = parsed.every(p => p.tz === parsed[0].tz) ? parsed[0].tz : "UTC", by = new Map();
+    for (const f of judged) {
+      const loc = f + (tz0 === "UTC" ? 0 : tzOffset(tz0, f)), key = new Date(loc * 1000).toISOString().slice(11, 16);
+      if (!by.has(key)) by.set(key, { expected: 0, d: [] });
+      const e = by.get(key); e.expected++; if (matched.has(f)) e.d.push(matched.get(f));
+    }
+    if (by.size >= 2 && by.size <= 48) {
+      out.by_slot_time_zone = tz0;
+      out.by_slot = [...by].sort((a, b) => a[0] < b[0] ? -1 : 1).map(([slot, e]) => ({ slot, expected: e.expected, ran: e.d.length, median_min: r1(median([...e.d].sort((a, b) => a - b))) }));
+      const bad = out.by_slot.filter(b => b.expected >= 3 && b.ran <= b.expected / 2);
+      if (bad.length && bad.length < out.by_slot.length) out.slot_note = `Slot${bad.length > 1 ? "s" : ""} ${bad.map(b => b.slot).join(", ")} (${tz0}) mostly never ran while other slots did: GitHub drops specific slots, not just random runs.`;
+    }
+  }
   if (unmatched) out.unmatched_runs = unmatched;
   if (early) out.early_runs = early, out.early_note = `${early} run(s) started shortly BEFORE a slot. GitHub doesn't fire early, so these probably belong to an older schedule or a DST shift; left out.`;
   const near = med != null && minGap !== Infinity && d[d.length - 1] * 60 >= minGap * 0.75;

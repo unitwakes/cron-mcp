@@ -31,12 +31,35 @@ function client() {
     });
     return s + "</svg><p class=dim>each bar = one run, oldest left, height = delay (max " + esc(fmt(max)) + ")</p>";
   }
-  function card(path, r, err) {
+  function slots(tl) {
+    const w = 600, h = 60, n = tl.length, ds = tl.filter(x => x.delay_min != null).map(x => x.delay_min), max = Math.max(...ds, 1), bw = w / n;
+    let s = '<svg viewBox="0 0 ' + w + " " + h + '" width="100%" height="60" role="img" aria-label="each schedule slot, oldest first; gaps never ran">';
+    tl.forEach((x, i) => {
+      const t = x.slot.replace("T", " ").replace("Z", " UTC");
+      if (x.delay_min == null) s += '<rect x="' + (i * bw).toFixed(1) + '" y="0" width="' + Math.max(1, bw - 1).toFixed(1) + '" height="' + h + '" fill="none" stroke="#f85149" stroke-dasharray="2 2"><title>' + esc(t) + ": never ran</title></rect>";
+      else {
+        const d = x.delay_min, bh = Math.max(1.5, (h - 4) * d / max), c = d <= 20 ? "#3fb950" : d <= 90 ? "#d29922" : "#f85149";
+        s += '<rect x="' + (i * bw).toFixed(1) + '" y="' + (h - bh).toFixed(1) + '" width="' + Math.max(1, bw - 1).toFixed(1) + '" height="' + bh.toFixed(1) + '" fill="' + c + '"><title>' + esc(t) + ": " + fmt(d) + " late</title></rect>";
+      }
+    });
+    return s + "</svg><p class=dim>each bar = one schedule slot, oldest left, height = delay (max " + esc(fmt(max)) + "); dashed red = the slot never got a run</p>";
+  }
+  function bySlot(r) {
+    if (!r.by_slot) return "";
+    return "<details><summary>by time of day (" + esc(r.by_slot_time_zone) + ")</summary><table class=mono><tr><th>slot</th><th>expected</th><th>ran</th><th>median delay</th></tr>" +
+      r.by_slot.map(b => "<tr><td>" + esc(b.slot) + "</td><td>" + b.expected + "</td><td>" + (b.ran < b.expected ? "<b>" + b.ran + "</b>" : b.ran) + "</td><td>" + fmt(b.median_min) + "</td></tr>").join("") + "</table></details>";
+  }
+  function outcomes(o) {
+    const keys = Object.keys(o).filter(k => k !== "success");
+    if (!keys.length) return "";
+    return "<p class=dim>Of runs that did start: " + keys.map(k => o[k] + " " + esc(k)).join(", ") + " (" + (o.success || 0) + " success). A run that reports success but did no work can't be seen here; check its output.</p>";
+  }
+  function card(path, r, err, oc) {
     if (err) return '<div class="card bad"><h3><code>' + esc(path) + "</code></h3><p class=err>✗ " + esc(err) + "</p></div>";
     const cls = { fast: "good", slow: "mid", hours: "bad", skipping: "bad" }[r.tier] || "mid";
     return '<div class="card ' + cls + '"><h3><code>' + esc(path) + "</code> <small>" + r.schedules.map(esc).join(" · ") + "</small></h3>" +
       "<p class=desc>" + esc(r.summary) + "</p>" + (r.warning ? "<p class=warn>⚠ " + esc(r.warning) + "</p>" : "") + (r.early_note ? "<p class=warn>⚠ " + esc(r.early_note) + "</p>" : "") +
-      (r.measured ? "<table class=mono><tr><th>runs</th><th>median</th><th>90th pct</th><th>worst</th><th>≤20 min</th><th>skipped slots</th></tr><tr><td>" + r.measured + "</td><td>" + fmt(r.median_min) + "</td><td>" + fmt(r.p90_min) + "</td><td>" + fmt(r.max_min) + "</td><td>" + r.within_20_min_pct + "%</td><td>" + (r.skipped_slots == null ? "n/a" : r.skipped_slots + " of " + r.slots_judged) + "</td></tr></table>" + strip(r.delays_min) : "") +
+      (r.measured ? "<table class=mono><tr><th>runs</th><th>median</th><th>90th pct</th><th>worst</th><th>≤20 min</th><th>skipped slots</th></tr><tr><td>" + r.measured + "</td><td>" + fmt(r.median_min) + "</td><td>" + fmt(r.p90_min) + "</td><td>" + fmt(r.max_min) + "</td><td>" + r.within_20_min_pct + "%</td><td>" + (r.skipped_slots == null ? "n/a" : r.skipped_slots + " of " + r.slots_judged) + "</td></tr></table>" + (r.slot_timeline && r.slot_timeline.length >= 3 ? slots(r.slot_timeline) : strip(r.delays_min)) + bySlot(r) + outcomes(oc || {}) : "") + (r.slot_note ? "<p class=warn>⚠ " + esc(r.slot_note) + "</p>" : "") +
       '<p class=dim>' + esc(r.window ? r.window.from.slice(0, 16).replace("T", " ") + " → " + r.window.to.slice(0, 16).replace("T", " ") + " UTC" : "") + (r.ignored_before_edit ? " · " + r.ignored_before_edit + " older runs ignored (file changed since)" : "") + "</p></div>";
   }
   async function run(repo) {
@@ -60,10 +83,11 @@ function client() {
             fetch("https://raw.githubusercontent.com/" + repo + "/HEAD/" + path).then(r => r.ok ? r.text() : ""),
           ]);
           if (!text) throw new Error("couldn't read the file on the default branch (renamed or deleted?)");
-          const times = runs.workflow_runs.filter(w => (w.run_attempt || 1) === 1).map(w => w.created_at);
+          const first = runs.workflow_runs.filter(w => (w.run_attempt || 1) === 1), times = first.map(w => w.created_at), oc = {};
+          first.forEach(w => { const k = w.conclusion || w.status; oc[k] = (oc[k] || 0) + 1; });
           const since = commits[0] && commits[0].commit.committer.date;
           const res = await fetch("/api/delay", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ workflow: text, runs: times, since }) }).then(r => r.json());
-          html += res.error ? card(path, null, res.error) : card(path, res);
+          html += res.error ? card(path, null, res.error) : card(path, res, null, oc);
         } catch (e) { html += card(path, null, e.message); }
         out.innerHTML = html;
       }

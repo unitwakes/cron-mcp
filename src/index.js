@@ -14,7 +14,7 @@ import { lagPage, LAG_PATH } from "./lagpage.js";
 import { measureDelay } from "./lag.js";
 import { layout, utcPage, schedulePage, sitemap, commonList, conversionTable, runsBlock, esc, SITE, COMMON } from "./pages.js";
 
-const VERSION = "1.6.0";
+const VERSION = "1.6.1";
 const INDEXNOW_KEY = "bd72463115d224cfab92fa142619b144";
 const VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const REPO = "https://github.com/unitwakes/cron-mcp";
@@ -99,7 +99,7 @@ const TOOLS = [
   {
     name: "measure_schedule_delay",
     title: "Measure how late a GitHub Actions schedule really ran",
-    description: "Give a workflow file's text and the created_at times of its 'schedule' runs (GET /repos/{owner}/{repo}/actions/workflows/{file}/runs?event=schedule), optionally the file's last commit time; returns each run's delay vs the cron slot it belongs to (timezone: honoured), median / 90th percentile / worst, share within 20 min, skipped slots, and a tier: fast (median <= 15 min, like big repos), slow, hours (the small-repo tier: measured Dec 2026 median 5.2 h), or unclear (schedule fires too often to tell a late run from the next slot). Runs before 'since' are ignored. Browser version: https://cron.unitwakes.dev/github-cron-delay-checker",
+    description: "Give a workflow file's text and the created_at times of its 'schedule' runs (GET /repos/{owner}/{repo}/actions/workflows/{file}/runs?event=schedule), optionally the file's last commit time; returns each run's delay vs the cron slot it belongs to (timezone: honoured), median / 90th percentile / worst, share within 20 min, skipped slots, a slot_timeline (each slot's delay, null = never ran) and by_slot (per time of day: expected vs ran, so slots GitHub drops show up), and a tier: fast (median <= 15 min, like big repos), slow, hours (the small-repo tier: measured Dec 2026 median 5.2 h), or unclear (schedule fires too often to tell a late run from the next slot). Runs before 'since' are ignored. Browser version: https://cron.unitwakes.dev/github-cron-delay-checker",
     inputSchema: {
       type: "object",
       properties: {
