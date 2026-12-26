@@ -106,7 +106,7 @@ export function measureDelay({ workflow, crons, timezone, runs, since } = {}) {
     measured: d.length,
     median_min: r1(med), p90_min: r1(q(d, 0.9)), max_min: r1(d.length ? d[d.length - 1] : null),
     within_20_min_pct: d.length ? r1(100 * d.filter(x => x <= 20).length / d.length) : null,
-    slots: fires.length, skipped_slots: skipped, slots_judged: skipOk ? judged.length : null,
+    slots: seen.size, skipped_slots: skipped, slots_judged: skipOk ? judged.length : null,
     min_gap_min: minGap === Infinity ? null : minGap / 60,
     delays_min: delays.map(r1),
   };
