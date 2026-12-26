@@ -125,7 +125,7 @@ export function measureDelay({ workflow, crons, timezone, runs, since } = {}) {
   if (early) out.early_runs = early, out.early_note = `${early} run(s) started shortly BEFORE a slot. GitHub doesn't fire early, so these probably belong to an older schedule or a DST shift; left out.`;
   const near = med != null && minGap !== Infinity && d[d.length - 1] * 60 >= minGap * 0.75;
   const ambiguous = near && q(d, 0.9) * 60 >= minGap * 0.75; // most runs near the gap: can't classify at all
-  if (near) out.warning = `Delays reach ${fmt(d[d.length - 1])} with only ${fmt(minGap / 60)} between fires, so a late run can't be told apart from an earlier-looking run of a later slot. Delays near the gap are lower bounds; the real delay may be longer. Measure with a schedule whose fires are further apart than the delay (e.g. once a day).`;
+  if (near) out.warning = `Delays reach ${fmt(d[d.length - 1])} with only ${fmt(minGap / 60)} between fires, so a late run can't be told apart from an earlier-looking run of a later slot. Delays near the gap are lower bounds; the real delay may be longer. ` + (minGap >= 86400 ? "At delays this long even a daily schedule can't settle it." : "Measure with a schedule whose fires are further apart than the delay (e.g. once a day).");
   const few = d.length < 3;
   const sparse = skipped != null && out.slots_judged >= 4 && skipped > out.slots_judged / 2;
   out.tier = med == null ? null : few ? "too few runs" : sparse ? "skipping" : ambiguous ? "unclear" : med <= 15 ? "fast" : med <= 90 ? "slow" : "hours";

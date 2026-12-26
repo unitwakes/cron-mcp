@@ -84,8 +84,8 @@ function client() {
           ]);
           if (!text) throw new Error("couldn't read the file on the default branch (renamed or deleted?)");
           const first = runs.workflow_runs.filter(w => (w.run_attempt || 1) === 1), times = first.map(w => w.created_at), oc = {};
-          first.forEach(w => { const k = w.conclusion || w.status; oc[k] = (oc[k] || 0) + 1; });
           const since = commits[0] && commits[0].commit.committer.date;
+          first.filter(w => !since || Date.parse(w.created_at) >= Date.parse(since)).forEach(w => { const k = w.conclusion || w.status; oc[k] = (oc[k] || 0) + 1; });
           const res = await fetch("/api/delay", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ workflow: text, runs: times, since }) }).then(r => r.json());
           html += res.error ? card(path, null, res.error) : card(path, res, null, oc);
         } catch (e) { html += card(path, null, e.message); }
