@@ -92,7 +92,12 @@ export function measureDelay({ workflow, crons, timezone, runs, since } = {}) {
   // A slot counts as skipped only when delays are clearly shorter than the gap between fires (else a late run looks like the next slot's).
   const lastFire = fires.length ? fires[fires.length - 1] : null;
   const firstMatched = matched.size ? Math.min(...matched.keys()) : Infinity;
-  const judged = fires.filter(f => f >= firstMatched && f < last - (q(d, 0.9) || 0) * 60 && f !== lastFire);
+  // A wall time in a repeated (fall-back) hour maps to two instants, but GitHub runs it once: keep one per local wall time.
+  const tzAll = parsed.every(p => p.tz === parsed[0].tz) ? parsed[0].tz : null;
+  const wallKey = f => tzAll && tzAll !== "UTC" ? f + tzOffset(tzAll, f) : f;
+  const seen = new Map();
+  for (const f of fires) { const k = wallKey(f); if (!seen.has(k) || (!matched.has(seen.get(k)) && matched.has(f))) seen.set(k, f); }
+  const judged = fires.filter(f => seen.get(wallKey(f)) === f && f >= firstMatched && (matched.has(f) || (f < last - (q(d, 0.9) || 0) * 60 && f !== lastFire)));
   const skipOk = d.length >= 3 && minGap < Infinity && (q(d, 0.9) || 0) * 60 < minGap / 2;
   const skipped = skipOk ? judged.filter(f => !matched.has(f)).length : null;
   const out = {
@@ -107,6 +112,7 @@ export function measureDelay({ workflow, crons, timezone, runs, since } = {}) {
   };
   if (skipOk) {
     // Slot-indexed views: a slot that never ran shows up as a gap even when the median looks clean.
+    if (judged.length > 120) out.slot_timeline_note = `only the latest 120 of ${judged.length} judged slots are listed`;
     out.slot_timeline = judged.slice(-120).map(f => ({ slot: new Date(f * 1000).toISOString().slice(0, 16) + "Z", delay_min: matched.has(f) ? r1(matched.get(f)) : null }));
     const tz0 = parsed.every(p => p.tz === parsed[0].tz) ? parsed[0].tz : "UTC", by = new Map();
     for (const f of judged) {
@@ -121,6 +127,7 @@ export function measureDelay({ workflow, crons, timezone, runs, since } = {}) {
       if (bad.length && bad.length < out.by_slot.length) out.slot_note = `Slot${bad.length > 1 ? "s" : ""} ${bad.map(b => b.slot).join(", ")} (${tz0}) mostly never ran while other slots did: GitHub drops specific slots, not just random runs.`;
     }
   }
+  if (runs.length > MAX_RUNS) out.runs_note = `only the latest ${MAX_RUNS} distinct runs are used (${runs.length} sent)`;
   if (unmatched) out.unmatched_runs = unmatched;
   if (early) out.early_runs = early, out.early_note = `${early} run(s) started shortly BEFORE a slot. GitHub doesn't fire early, so these probably belong to an older schedule or a DST shift; left out.`;
   const near = med != null && minGap !== Infinity && d[d.length - 1] * 60 >= minGap * 0.75;

@@ -42,7 +42,7 @@ function client() {
         s += '<rect x="' + (i * bw).toFixed(1) + '" y="' + (h - bh).toFixed(1) + '" width="' + Math.max(1, bw - 1).toFixed(1) + '" height="' + bh.toFixed(1) + '" fill="' + c + '"><title>' + esc(t) + ": " + fmt(d) + " late</title></rect>";
       }
     });
-    return s + "</svg><p class=dim>each bar = one schedule slot, oldest left, height = delay (max " + esc(fmt(max)) + "); dashed red = the slot never got a run</p>";
+    return s + "</svg><p class=dim>each bar = one schedule slot, oldest left, height = delay (max " + esc(fmt(max)) + "); dashed red = the slot never got a run" + (n >= 120 ? "; latest 120 slots" : "") + "</p>";
   }
   function bySlot(r) {
     if (!r.by_slot) return "";
