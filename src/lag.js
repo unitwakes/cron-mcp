@@ -115,8 +115,13 @@ export function measureDelay({ workflow, crons, timezone, runs, since } = {}) {
     if (judged.length > 120) out.slot_timeline_note = `only the latest 120 of ${judged.length} judged slots are listed`;
     out.slot_timeline = judged.slice(-120).map(f => ({ slot: new Date(f * 1000).toISOString().slice(0, 16) + "Z", delay_min: matched.has(f) ? r1(matched.get(f)) : null }));
     const tz0 = parsed.every(p => p.tz === parsed[0].tz) ? parsed[0].tz : "UTC", by = new Map();
+    const off = f => tz0 === "UTC" ? 0 : tzOffset(tz0, f), hm = loc => new Date(loc * 1000).toISOString().slice(11, 16);
+    // Spring-forward day: a nonexistent wall time (02:30) fires at 03:30 local. File it under its nominal slot.
+    const shifted = f => off(f) !== off(f - 86400);
+    const normal = new Set(judged.filter(f => !shifted(f)).map(f => hm(f + off(f))));
     for (const f of judged) {
-      const loc = f + (tz0 === "UTC" ? 0 : tzOffset(tz0, f)), key = new Date(loc * 1000).toISOString().slice(11, 16);
+      let key = hm(f + off(f));
+      if (shifted(f) && !normal.has(key)) { const k2 = hm(f + off(f - 86400)); if (normal.has(k2)) key = k2; }
       if (!by.has(key)) by.set(key, { expected: 0, d: [] });
       const e = by.get(key); e.expected++; if (matched.has(f)) e.d.push(matched.get(f));
     }

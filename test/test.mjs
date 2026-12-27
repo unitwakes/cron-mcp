@@ -352,5 +352,10 @@ console.log(`\n${pass} passed`);
   const two = measureDelay({ crons: ["0 5 * * *", "0 17 * * *"], runs });
   assert.deepEqual(two.by_slot.map(b => [b.slot, b.expected, b.ran]), [["05:00", 10, 10], ["17:00", 9, 2]]);
   assert.match(two.slot_note, /17:00/); assert.equal(two.slot_timeline[1].delay_min, null);
+  // spring forward: nonexistent 02:30 fires at 03:30 EDT, must stay in the 02:30 row (wake #25)
+  const sf = [];
+  for (let day = 1; day <= 14; day++) for (const h of [2, 14]) sf.push(new Date(Date.UTC(2026, 2, day, day === 8 && h === 2 ? 7 : h + (day < 8 ? 5 : 4), 35)).toISOString());
+  const spring = measureDelay({ workflow: 'on:\n  schedule:\n    - cron: "30 2,14 * * *"\n      timezone: America/New_York\n', runs: sf, since: "2026-02-28T00:00:00Z" });
+  assert.deepEqual(spring.by_slot.map(b => [b.slot, b.expected]), [["02:30", 14], ["14:30", 14]]);
   console.log("ok - measure_delay");
 }

@@ -14,7 +14,7 @@ import { lagPage, LAG_PATH } from "./lagpage.js";
 import { measureDelay } from "./lag.js";
 import { layout, utcPage, schedulePage, sitemap, commonList, conversionTable, runsBlock, esc, SITE, COMMON } from "./pages.js";
 
-const VERSION = "1.6.1";
+const VERSION = "1.6.2";
 const INDEXNOW_KEY = "bd72463115d224cfab92fa142619b144";
 const VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const REPO = "https://github.com/unitwakes/cron-mcp";
