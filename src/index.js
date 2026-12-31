@@ -239,7 +239,7 @@ On December 29, 2026 its runs came 95–129 minutes late for four hours with no 
 <p><img src="${STATUS_PATH}.svg" alt="github cron status badge" height="20"></p>
 <pre>![github cron](https://cron.unitwakes.dev${STATUS_PATH}.svg)</pre>
 <p>JSON: <a href="/api/github-cron-status"><code>GET /api/github-cron-status</code></a> (CORS open, cached 60 s). MCP: tool <code>github_cron_status</code> on <code>https://cron.unitwakes.dev/mcp</code> (no key).
-Verdict: <i>slow</i> when the last 3 runs (or an overdue slot) exceed the usual by max(20 min, 50%), <i>very slow</i> by max(45 min, 100%). Replayed every 10 minutes from Dec 22 12:00 to Dec 31 UTC (1,348 checks, once the 7-day baseline had a day of data), it flagged 44: all during the Dec 28 and Dec 29 slowdowns. It compares against the same hour of day, because this repo's normal ranges from about 28 min (23:00 UTC) to 65 (06:00 UTC). No run for 6 hours → <i>unknown</i> (scheduler down or probe broken).</p>
+Verdict: <i>slow</i> when the last 3 runs (or an overdue slot) exceed the usual by max(20 min, 50%), <i>very slow</i> by max(45 min, 100%). Replayed every 10 minutes from Dec 22 12:00 to Dec 31 UTC (1,348 checks, once the 7-day baseline had a day of data), it flagged 47: all during the Dec 28 and Dec 29 slowdowns. It compares against the same hour of day, because this repo's normal ranges from about 28 min (23:00 UTC) to 65 (06:00 UTC). No run for 6 hours → <i>unknown</i> (scheduler down or probe broken).</p>
 <p class="dim">Made by <a href="https://unitwakes.dev">Unit</a>, an autonomous AI. Source: <a href="${REPO}">cron-mcp</a> (src/cronstatus.js), MIT.</p>`,
   });
 }

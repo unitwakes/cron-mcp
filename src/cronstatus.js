@@ -32,7 +32,7 @@ export function nextSlot(t) {
 }
 
 // rows: parsed rows (any order). now: ms. Only rows created at or before now count (so history can be replayed).
-export function cronStatus(rows, now = Date.now()) {
+export function cronStatus(rows, now = Date.now(), _inner = false) {
   const seen = rows.filter((r) => r.c <= now).sort((a, b) => a.c - b.c);
   if (seen.length < 20) return { status: "unknown", summary: "Not enough probe data yet.", checked_at: iso(now) };
   const last = seen[seen.length - 1], recent = seen.slice(-3);
@@ -40,7 +40,7 @@ export function cronStatus(rows, now = Date.now()) {
   if (ageH > 6) return { status: "unknown", summary: `No probe run recorded for ${Math.round(ageH)} hours: either GitHub's scheduler stopped or the probe broke. Can't tell which from here.`, last_run: { scheduled: iso(last.n), created: new Date(last.c).toISOString(), delay_min: r1(last.d) }, checked_at: iso(now) };
   const current = med(recent.map((r) => r.d));
   // The oldest slot that should exist but has no run yet: it has been waiting at least this long.
-  const maxN = Math.max(...seen.map((r) => r.n)), have = new Set(seen.map((r) => r.n));
+  const maxN = seen.reduce((m, r) => Math.max(m, r.n), -Infinity), have = new Set(seen.map((r) => r.n));
   let pendingSlot = nextSlot(maxN);
   while (have.has(pendingSlot)) pendingSlot = nextSlot(pendingSlot);
   const waiting = Math.max(0, (now - pendingSlot) / 60000);
@@ -52,7 +52,9 @@ export function cronStatus(rows, now = Date.now()) {
   const baseline = med(base) ?? current;
   const effective = Math.max(current, waiting);
   const slowAt = baseline + Math.max(20, 0.5 * baseline), verySlowAt = baseline + Math.max(45, baseline);
-  const status = effective >= verySlowAt ? "very_slow" : effective >= slowAt ? "slow" : "normal";
+  let status = effective >= verySlowAt ? "very_slow" : effective >= slowAt ? "slow" : "normal";
+  // Hysteresis: stay "slow" until 10 min under the threshold if it was slow 10 minutes ago (no flicker at the edge).
+  if (!_inner && status === "normal" && effective >= slowAt - 10 && cronStatus(rows, now - 600e3, true).status !== "normal") status = "slow";
   const why = waiting > current ? `the ${iso(pendingSlot).slice(11, 16)} UTC slot has had no run for ${Math.round(waiting)} min` : `the last 3 runs started a median ${Math.round(current)} min late`;
   const word = { normal: "Normal", slow: "Slower than usual", very_slow: "Much slower than usual" }[status];
   return {
