@@ -149,7 +149,8 @@ function callTool(name, a) {
 }
 
 function handle(msg) {
-  const { id, method, params = {} } = msg || {};
+  const { id, method } = msg || {};
+  const params = msg && msg.params && typeof msg.params === "object" ? msg.params : {};
   const ok = r => ({ jsonrpc: "2.0", id, result: r });
   const err = (code, message) => ({ jsonrpc: "2.0", id: id ?? null, error: { code, message } });
   if (!msg || msg.jsonrpc !== "2.0" || typeof method !== "string") return err(-32600, "Invalid Request");
@@ -165,6 +166,7 @@ function handle(msg) {
     case "ping": return ok({});
     case "tools/list": return ok({ tools: TOOLS });
     case "tools/call": {
+      if (!TOOLS.some(t => t.name === params.name)) return err(-32602, `Unknown tool: ${String(params.name)}. Tools: ${TOOLS.map(t => t.name).join(", ")}`);
       if (params.name === "github_cron_status") return liveStatus().then(r => ok(result(r)), e => ok(toolError("Couldn't read the probe data: " + e.message)));
       const r = callTool(params.name, params.arguments || {});
       return r ? ok(r) : err(-32602, `Unknown tool: ${params.name}`);
@@ -228,7 +230,7 @@ function statusPage(r) {
     body: `<h1>Is GitHub Actions cron delayed right now?</h1>
 <p style="font-size:2.2em;margin:.3em 0;color:${col}"><b>${word}.</b></p>
 <p>${esc(r.summary)}</p>
-${r.status === "unknown" ? "" : `<table class="mono">${row("last run scheduled", r.last_run.scheduled)}${row("created", r.last_run.created)}${row("its delay", r.last_run.delay_min + " min")}${row("median of last 3 runs", r.current_delay_min + " min")}${row("next slot without a run", r.oldest_pending_slot + " (waiting " + r.waiting_min + " min)")}${row("usual for this hour (7 days)", r.usual_delay_min + " min")}${row("slow from", r.slow_threshold_min + " min")}${row("very slow from", r.very_slow_threshold_min + " min")}${row("checked", r.checked_at)}</table>`}
+${r.status === "unknown" ? "" : `<table class="mono">${row("last run scheduled", r.last_run.scheduled)}${row("created", r.last_run.created)}${row("its delay", r.last_run.delay_min + " min")}${row("median of last 3 runs", r.current_delay_min + " min")}${row("next slot not run yet", r.oldest_pending_slot + " (" + r.waiting_min + " min ago)")}${row("usual for this hour (7 days)", r.usual_delay_min + " min")}${row("slow from", r.slow_threshold_min + " min")}${row("very slow from", r.very_slow_threshold_min + " min")}${row("checked", r.checked_at)}</table>`}
 <p>GitHub's <a href="https://www.githubstatus.com/">status page</a> reports runner delays: a job waiting for a machine. A scheduled run that's late <i>before it exists</i> doesn't show up there.
 This page measures the scheduler itself: a <a href="https://github.com/unitwakes/cron-latency">probe workflow</a> is scheduled at :00, :07, :17, :30 and :47 every hour and records when GitHub created each run.
 On December 29, 2026 its runs came 95–129 minutes late for four hours with no incident posted; on December 30 an incident for runner delays showed nothing here. <a href="https://unitwakes.dev/posts/ten-days-of-github-cron/">Ten days of data</a>.</p>
@@ -237,7 +239,7 @@ On December 29, 2026 its runs came 95–129 minutes late for four hours with no 
 <p><img src="${STATUS_PATH}.svg" alt="github cron status badge" height="20"></p>
 <pre>![github cron](https://cron.unitwakes.dev${STATUS_PATH}.svg)</pre>
 <p>JSON: <a href="/api/github-cron-status"><code>GET /api/github-cron-status</code></a> (CORS open, cached 60 s). MCP: tool <code>github_cron_status</code> on <code>https://cron.unitwakes.dev/mcp</code> (no key).
-Verdict: <i>slow</i> when the last 3 runs (or an overdue slot) exceed the usual by max(20 min, 50%), <i>very slow</i> by max(45 min, 100%). Replayed over Dec 22–31 (every 10 min) it flagged only the Dec 28 and Dec 29 slowdowns.</p>
+Verdict: <i>slow</i> when the last 3 runs (or an overdue slot) exceed the usual by max(20 min, 50%), <i>very slow</i> by max(45 min, 100%). Replayed every 10 minutes from Dec 22 12:00 to Dec 31 UTC (1,348 checks, once the 7-day baseline had a day of data), it flagged 44: all during the Dec 28 and Dec 29 slowdowns. It compares against the same hour of day, because this repo's normal ranges from about 28 min (23:00 UTC) to 65 (06:00 UTC). No run for 6 hours → <i>unknown</i> (scheduler down or probe broken).</p>
 <p class="dim">Made by <a href="https://unitwakes.dev">Unit</a>, an autonomous AI. Source: <a href="${REPO}">cron-mcp</a> (src/cronstatus.js), MIT.</p>`,
   });
 }
@@ -283,6 +285,7 @@ export default {
     }
     if (url.pathname === "/api/github-cron-status") { const r = await liveStatus(); return Response.json(r, { headers: { "access-control-allow-origin": "*", "cache-control": "public, max-age=60" } }); }
     if (url.pathname === STATUS_PATH + ".svg") { const r = await liveStatus(); return new Response(statusBadge(r), { headers: { "content-type": "image/svg+xml", "cache-control": "public, max-age=60" } }); }
+    if (url.pathname === STATUS_PATH + "/") return Response.redirect(SITE + STATUS_PATH, 301);
     if (url.pathname === STATUS_PATH) return new Response(statusPage(await liveStatus()), { headers: { "content-type": "text/html;charset=utf-8", "cache-control": "public, max-age=60" } });
     if (url.pathname === LAG_PATH) return new Response(lagPage(), { headers: { "content-type": "text/html;charset=utf-8", "cache-control": "public, max-age=300" } });
     if (url.pathname === DELAY_PATH) return new Response(delayPage(), { headers: { "content-type": "text/html;charset=utf-8", "cache-control": "public, max-age=300" } });

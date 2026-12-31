@@ -376,3 +376,23 @@ console.log(`\n${pass} passed`);
   console.assert(cronStatus([], Date.now()).status === "unknown", "empty");
   console.log("ok - github_cron_status");
 }
+{
+  const { cronStatus } = await import("../src/cronstatus.js");
+  const MIN = [0, 7, 17, 30, 47], rows = [];
+  const t0 = Date.parse("2026-12-20T00:00Z");
+  for (let h = 0; h < 24 * 8 + 20; h++) for (const m of MIN) { const n = t0 + h * 3600e3 + m * 60e3; rows.push({ n, c: n + 40 * 60e3, d: 40 }); }
+  // stale data → unknown
+  assert.equal(cronStatus(rows, Date.parse("2027-01-01T05:00Z")).status, "unknown");
+  // out-of-order: 20:17 created after 20:30 → pending slot must be 20:47, not 20:30
+  const base = Date.parse("2026-12-28T20:00Z");
+  const oo = rows.filter(r => r.n < base + 17 * 60e3).concat([{ n: base + 30 * 60e3, c: base + 70 * 60e3, d: 40 }, { n: base + 17 * 60e3, c: base + 80 * 60e3, d: 63 }]);
+  const s = cronStatus(oo, base + 85 * 60e3);
+  assert.equal(s.oldest_pending_slot, "2026-12-28T20:47Z");
+  console.log("ok - github_cron_status edge cases");
+}
+{
+  const r = await worker.fetch(new Request("https://cron.unitwakes.dev/mcp", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify([{ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "nope" } }, { jsonrpc: "2.0", id: 2, method: "tools/call", params: null }]) }));
+  const out = await r.json();
+  assert.equal(out[0].error.code, -32602); assert.equal(out[1].error.code, -32602);
+  console.log("ok - unknown tool / null params");
+}
