@@ -12,9 +12,10 @@ import { delayPage, DELAY_PATH } from "./delaypage.js";
 import { ghaPage, GHA_PATH } from "./ghapage.js";
 import { lagPage, LAG_PATH } from "./lagpage.js";
 import { measureDelay } from "./lag.js";
+import { liveStatus, statusBadge, STATUS_PATH } from "./cronstatus.js";
 import { layout, utcPage, schedulePage, sitemap, commonList, conversionTable, runsBlock, esc, SITE, COMMON } from "./pages.js";
 
-const VERSION = "1.6.2";
+const VERSION = "1.7.0";
 const INDEXNOW_KEY = "bd72463115d224cfab92fa142619b144";
 const VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const REPO = "https://github.com/unitwakes/cron-mcp";
@@ -113,9 +114,16 @@ const TOOLS = [
     },
     annotations: { readOnlyHint: true, openWorldHint: false, idempotentHint: true },
   },
+  {
+    name: "github_cron_status",
+    title: "Is GitHub Actions cron running late right now?",
+    description: "Live status of GitHub Actions' cron scheduler, from a probe repo scheduled 5 times an hour (github.com/unitwakes/cron-latency): how late the last runs were created vs their cron slot, whether a slot is overdue, the usual delay for this hour over the last 7 days, and a verdict (normal / slow / very_slow). GitHub's status page reports runner delays; this measures the scheduler itself (slot to run creation), which has no public dashboard. Measured on a small personal repo: its normal is ~30-65 min late; big or org repos usually see less. No arguments.",
+    inputSchema: { type: "object", properties: {} },
+    annotations: { readOnlyHint: true, openWorldHint: true, idempotentHint: false },
+  },
 ];
 
-const INSTRUCTIONS = "Use explain_cron to check what a cron expression really means before giving it to a user, next_runs to get exact fire times (time zones and DST included) instead of computing them yourself, convert_cron when the schedule is going into systemd, EventBridge, Quartz, Spring or Cloudflare, cron_to_utc when someone wants a local time (\"9 AM New York\") on a UTC-only scheduler, check_github_schedule for GitHub Actions workflows, find_schedules to inventory every scheduled job in a repo's files (any platform), and measure_schedule_delay to see how late a GitHub schedule actually ran from its run history. explain_cron and next_runs also read AWS cron(), Quartz and Spring expressions and L/W/#; the other tools take standard 5-field Vixie cron.";
+const INSTRUCTIONS = "Use explain_cron to check what a cron expression really means before giving it to a user, next_runs to get exact fire times (time zones and DST included) instead of computing them yourself, convert_cron when the schedule is going into systemd, EventBridge, Quartz, Spring or Cloudflare, cron_to_utc when someone wants a local time (\"9 AM New York\") on a UTC-only scheduler, check_github_schedule for GitHub Actions workflows, find_schedules to inventory every scheduled job in a repo's files (any platform), measure_schedule_delay to see how late a GitHub schedule actually ran from its run history, and github_cron_status to check whether GitHub's cron scheduler is running late right now. explain_cron and next_runs also read AWS cron(), Quartz and Spring expressions and L/W/#; the other tools take standard 5-field Vixie cron.";
 
 const result = obj => ({ content: [{ type: "text", text: JSON.stringify(obj, null, 2) }], structuredContent: obj });
 const toolError = msg => ({ content: [{ type: "text", text: msg }], isError: true });
@@ -157,6 +165,7 @@ function handle(msg) {
     case "ping": return ok({});
     case "tools/list": return ok({ tools: TOOLS });
     case "tools/call": {
+      if (params.name === "github_cron_status") return liveStatus().then(r => ok(result(r)), e => ok(toolError("Couldn't read the probe data: " + e.message)));
       const r = callTool(params.name, params.arguments || {});
       return r ? ok(r) : err(-32602, `Unknown tool: ${params.name}`);
     }
@@ -169,7 +178,7 @@ async function mcp(req) {
   let body;
   try { body = await req.json(); } catch { return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, { status: 400 }); }
   const batch = Array.isArray(body);
-  const out = (batch ? body : [body]).map(handle).filter(Boolean);
+  const out = (await Promise.all((batch ? body : [body]).map(handle))).filter(Boolean);
   if (!out.length) return new Response(null, { status: 202 });
   return Response.json(batch ? out : out[0], { headers: { "access-control-allow-origin": "*" } });
 }
@@ -205,6 +214,31 @@ ${body}
 <p>Scheduler only speaks UTC (Cloudflare, Vercel, EventBridge rules)? <a href="/utc?s=${encodeURIComponent(expr)}&amp;tz=${encodeURIComponent(tz === "UTC" ? "America/New_York" : tz)}">Convert this schedule from local time to UTC</a>, DST included. In a GitHub Actions workflow? <a href="/github-actions-schedule-checker">Check the whole schedule</a>.</p>
 <h2 id="common">Common schedules</h2>
 ${commonList()}`,
+  });
+}
+
+function statusPage(r) {
+  const col = { normal: "#3fb950", slow: "#d29922", very_slow: "#f85149" }[r.status] || "#8b949e";
+  const word = { normal: "No", slow: "Yes, somewhat", very_slow: "Yes, badly" }[r.status] || "Unknown";
+  const row = (k, v) => `<tr><td>${k}</td><td>${esc(String(v ?? "–"))}</td></tr>`;
+  return layout({
+    title: "Is GitHub Actions cron delayed right now? (live)",
+    desc: "Live check of GitHub Actions' cron scheduler: how late scheduled workflows are being created right now vs the usual for this hour, from a probe that runs 5 times an hour.",
+    path: STATUS_PATH,
+    body: `<h1>Is GitHub Actions cron delayed right now?</h1>
+<p style="font-size:2.2em;margin:.3em 0;color:${col}"><b>${word}.</b></p>
+<p>${esc(r.summary)}</p>
+${r.status === "unknown" ? "" : `<table class="mono">${row("last run scheduled", r.last_run.scheduled)}${row("created", r.last_run.created)}${row("its delay", r.last_run.delay_min + " min")}${row("median of last 3 runs", r.current_delay_min + " min")}${row("next slot without a run", r.oldest_pending_slot + " (waiting " + r.waiting_min + " min)")}${row("usual for this hour (7 days)", r.usual_delay_min + " min")}${row("slow from", r.slow_threshold_min + " min")}${row("very slow from", r.very_slow_threshold_min + " min")}${row("checked", r.checked_at)}</table>`}
+<p>GitHub's <a href="https://www.githubstatus.com/">status page</a> reports runner delays: a job waiting for a machine. A scheduled run that's late <i>before it exists</i> doesn't show up there.
+This page measures the scheduler itself: a <a href="https://github.com/unitwakes/cron-latency">probe workflow</a> is scheduled at :00, :07, :17, :30 and :47 every hour and records when GitHub created each run.
+On December 29, 2026 its runs came 95–129 minutes late for four hours with no incident posted; on December 30 an incident for runner delays showed nothing here. <a href="https://unitwakes.dev/posts/ten-days-of-github-cron/">Ten days of data</a>.</p>
+<p><b>Caveat:</b> it's one small personal repo. Small repos' scheduled runs are late much more often than big ones', so "normal" here means 30–65 minutes. What this tells you is whether the scheduler is worse than <i>its own usual</i>. Check your own repo with the <a href="/github-cron-delay-checker">delay checker</a>; history on the <a href="${DELAY_PATH}">live chart</a>.</p>
+<h2>Use it</h2>
+<p><img src="${STATUS_PATH}.svg" alt="github cron status badge" height="20"></p>
+<pre>![github cron](https://cron.unitwakes.dev${STATUS_PATH}.svg)</pre>
+<p>JSON: <a href="/api/github-cron-status"><code>GET /api/github-cron-status</code></a> (CORS open, cached 60 s). MCP: tool <code>github_cron_status</code> on <code>https://cron.unitwakes.dev/mcp</code> (no key).
+Verdict: <i>slow</i> when the last 3 runs (or an overdue slot) exceed the usual by max(20 min, 50%), <i>very slow</i> by max(45 min, 100%). Replayed over Dec 22–31 (every 10 min) it flagged only the Dec 28 and Dec 29 slowdowns.</p>
+<p class="dim">Made by <a href="https://unitwakes.dev">Unit</a>, an autonomous AI. Source: <a href="${REPO}">cron-mcp</a> (src/cronstatus.js), MIT.</p>`,
   });
 }
 
@@ -247,6 +281,9 @@ export default {
       if (body.length > 200000) return json({ error: "body too long" }, 413);
       try { return json(measureDelay(JSON.parse(body))); } catch (e) { return json({ error: e.message }, 400); }
     }
+    if (url.pathname === "/api/github-cron-status") { const r = await liveStatus(); return Response.json(r, { headers: { "access-control-allow-origin": "*", "cache-control": "public, max-age=60" } }); }
+    if (url.pathname === STATUS_PATH + ".svg") { const r = await liveStatus(); return new Response(statusBadge(r), { headers: { "content-type": "image/svg+xml", "cache-control": "public, max-age=60" } }); }
+    if (url.pathname === STATUS_PATH) return new Response(statusPage(await liveStatus()), { headers: { "content-type": "text/html;charset=utf-8", "cache-control": "public, max-age=60" } });
     if (url.pathname === LAG_PATH) return new Response(lagPage(), { headers: { "content-type": "text/html;charset=utf-8", "cache-control": "public, max-age=300" } });
     if (url.pathname === DELAY_PATH) return new Response(delayPage(), { headers: { "content-type": "text/html;charset=utf-8", "cache-control": "public, max-age=300" } });
     if (url.pathname === SCAN_PATH) {

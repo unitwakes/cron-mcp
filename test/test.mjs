@@ -66,7 +66,7 @@ await t("MCP protocol", async () => {
   assert.equal(init.result.protocolVersion, "2025-06-18");
   assert.equal((await post({ jsonrpc: "2.0", method: "notifications/initialized" })).status, 202);
   const tools = (await (await post({ jsonrpc: "2.0", id: 2, method: "tools/list" })).json()).result.tools.map(x => x.name);
-  assert.deepEqual(tools, ["explain_cron", "next_runs", "convert_cron", "cron_to_utc", "check_github_schedule", "find_schedules", "measure_schedule_delay"]);
+  assert.deepEqual(tools, ["explain_cron", "next_runs", "convert_cron", "cron_to_utc", "check_github_schedule", "find_schedules", "measure_schedule_delay", "github_cron_status"]);
   const r = (await (await post({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "next_runs", arguments: { expression: "@daily", tz: "Asia/Tokyo", count: 2, after: "2027-01-01T00:00:00Z" } } })).json()).result;
   assert.equal(r.structuredContent.runs[0].utc, "2027-01-01T15:00:00Z");
   assert.equal(r.structuredContent.runs[0].unix, undefined);
@@ -140,7 +140,7 @@ await t("schedule pages, sitemap, robots", async () => {
   for (const slug of Object.keys(SPECIAL)) assert.equal((await get("/" + slug)).status, 200, slug);
   assert.equal((await get("/nope-nope")).status, 404);
   const sm = await (await get("/sitemap.xml")).text();
-  assert.equal((sm.match(/<loc>/g) || []).length, 13 + COMMON.length + Object.keys(SPECIAL).length);
+  assert.equal((sm.match(/<loc>/g) || []).length, 14 + COMMON.length + Object.keys(SPECIAL).length);
   assert.match(await (await get("/robots.txt")).text(), /Sitemap:/);
   assert.equal((await (await get("/api/convert?s=@daily")).json()).systemd.OnCalendar[0], "*-*-* 00:00:00");
   assert.equal(new Set(COMMON.map(c => c[0])).size, COMMON.length);
@@ -358,4 +358,21 @@ console.log(`\n${pass} passed`);
   const spring = measureDelay({ workflow: 'on:\n  schedule:\n    - cron: "30 2,14 * * *"\n      timezone: America/New_York\n', runs: sf, since: "2026-02-28T00:00:00Z" });
   assert.deepEqual(spring.by_slot.map(b => [b.slot, b.expected]), [["02:30", 14], ["14:30", 14]]);
   console.log("ok - measure_delay");
+}
+
+// github_cron_status: synthetic probe data
+{
+  const { cronStatus, nextSlot } = await import("../src/cronstatus.js");
+  const MIN = [0, 7, 17, 30, 47], rows = [];
+  const t0 = Date.parse("2026-12-20T00:00Z");
+  for (let h = 0; h < 24 * 9; h++) for (const m of MIN) { const n = t0 + h * 3600e3 + m * 60e3, d = h >= 24 * 8 + 2 ? 110 : 40; rows.push({ n, c: n + d * 60e3, d }); }
+  const at = (iso) => cronStatus(rows, Date.parse(iso));
+  const s1 = at("2026-12-27T12:00Z"); console.assert(s1.status === "normal", "normal day", s1.summary);
+  const s2 = at("2026-12-28T05:00Z"); console.assert(s2.status === "very_slow", "spike", s2.summary);
+  // overdue slot with no new rows at all → slow before any late run arrives
+  const cut = rows.filter(r => r.n < Date.parse("2026-12-27T12:00Z"));
+  const s3 = cronStatus(cut, Date.parse("2026-12-27T13:30Z")); console.assert(s3.status !== "normal" && s3.waiting_min > 80, "overdue", s3.summary);
+  console.assert(nextSlot(Date.parse("2026-12-27T12:47Z")) === Date.parse("2026-12-27T13:00Z"), "nextSlot wrap");
+  console.assert(cronStatus([], Date.now()).status === "unknown", "empty");
+  console.log("ok - github_cron_status");
 }
