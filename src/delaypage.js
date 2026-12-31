@@ -67,6 +67,25 @@ Promise.all([month(prev),month(now)].map(function(m){return fetch(base+m+".csv",
       hs+='<rect class="cell" data-t="'+(hr<10?"0":"")+hr+':'+(m<10?"0":"")+m+' UTC<br>'+(v==null?"no runs yet":"median "+f1(v)+" min late ("+xs.length+" runs)")+'" x="'+(HL+hr*cw+1)+'" y="'+(HT+ri*ch+1)+'" width="'+(cw-2)+'" height="'+(ch-2)+'" rx="3" fill="'+(v==null?"#0d1117":col(v))+'" stroke="'+(v==null?"#21262d":"none")+'"/>'}tab+="</tr>"});
   hs+='<text x="'+HL+'" y="'+(HT+5*ch+16)+'">UTC hour →</text></svg>';$("heat").innerHTML=hs;$("heattab").innerHTML=tab;
   [].forEach.call(document.querySelectorAll("#heat .cell"),function(el){hover(el,el.getAttribute("data-t"))});
+  // daily: median + p90 per UTC day, every day loaded (this month + last)
+  var byDay={};rows.forEach(function(r){var k=r.n.toISOString().slice(0,10);(byDay[k]=byDay[k]||[]).push(r.d)});
+  var dk=Object.keys(byDay).sort(),today=now.toISOString().slice(0,10);
+  var dd=dk.map(function(k){var xs=byDay[k].slice().sort(function(a,b){return a-b}),full=k!==today&&k!==dk[0];
+    return {k:k,n:xs.length,m:med(xs),p:xs[Math.min(xs.length-1,Math.floor(.9*xs.length))],mx:xs[xs.length-1],miss:full?Math.max(0,120-xs.length):null}});
+  var DW=640,DH=230,DL=44,DB=40,DT=24,dmx=Math.max(10,Math.ceil(Math.max.apply(null,dd.map(function(o){return o.p}))/15)*15);
+  var dy=function(v){return DT+(DH-DT-DB)*(1-v/dmx)},slot=(DW-DL)/Math.max(1,dd.length),dbw=Math.max(3,slot*.7);
+  var ds='<svg viewBox="0 0 '+DW+' '+DH+'" width="100%" role="img" aria-label="Median and 90th percentile delay per UTC day">';
+  for(var g2=0;g2<=dmx;g2+=dmx/5){ds+='<line x1="'+DL+'" x2="'+DW+'" y1="'+dy(g2)+'" y2="'+dy(g2)+'" stroke="#21262d"/><text x="'+(DL-6)+'" y="'+(dy(g2)+4)+'" text-anchor="end">'+g2+'</text>'}
+  ds+='<text x="4" y="14">min late</text>';
+  dd.forEach(function(o,i){var x=DL+i*slot+(slot-dbw)/2,wd=new Date(o.k+"T00:00Z").getUTCDay();
+    ds+='<rect class="day" data-t="'+o.k+' ('+["Sun","Mon","Tue","Wed","Thu","Fri","Sat"][wd]+')<br>median '+f1(o.m)+' min, p90 '+f1(o.p)+', worst '+f1(o.mx)+'<br>'+o.n+' runs'+(o.miss==null?' (partial day)':', '+o.miss+' missing')+'" x="'+x+'" y="'+dy(o.p)+'" width="'+dbw+'" height="'+(dy(0)-dy(o.p))+'" rx="2" fill="'+(wd===0||wd===6?"#1f3a5f":"#26402b")+'"/>';
+    ds+='<rect x="'+x+'" y="'+dy(o.m)+'" width="'+dbw+'" height="'+(dy(0)-dy(o.m))+'" rx="2" fill="'+(wd===0||wd===6?"#58a6ff":"#3fb950")+'" pointer-events="none"/>';
+    if(o.miss)ds+='<text x="'+(x+dbw/2)+'" y="'+(dy(o.p)-4)+'" text-anchor="middle" fill="#f85149">-'+o.miss+'</text>';
+    if(i%Math.ceil(dd.length/10)===0)ds+='<text x="'+(x+dbw/2)+'" y="'+(DH-22)+'" text-anchor="middle">'+o.k.slice(5)+'</text>'});
+  ds+='<text x="'+DL+'" y="'+(DH-4)+'">UTC day → · solid = median, pale = 90th percentile, blue = weekend</text></svg>';
+  $("days").innerHTML=ds;[].forEach.call(document.querySelectorAll("#days .day"),function(el){hover(el,el.getAttribute("data-t"))});
+  var fullDays=dd.filter(function(o){return o.miss!=null}),totMiss=fullDays.reduce(function(a,o){return a+o.miss},0);
+  $("daysnote").textContent=fullDays.length?(fullDays.length+" full days: "+totMiss+" of "+(fullDays.length*120)+" scheduled runs missing."):"";
   // missing runs: 5 expected per hour since the first full hour
   var exp=0,start=Math.max(t7,first.getTime());for(var t=Math.ceil(start/36e5)*36e5;t<now-36e5;t+=36e5)exp+=5;
   var got=d7.filter(function(r){return r.n.getTime()>=Math.ceil(start/36e5)*36e5&&r.n<now-36e5}).length;
@@ -97,6 +116,7 @@ Each run records when GitHub created it, compared with the minute it asked for. 
 <h2>Median delay by scheduled minute (last 7 days)</h2><div id="bars"></div>
 <h2>By UTC hour (last 7 days)</h2><div id="heat"></div><div class="legend">${legend}<span>· hover a cell for the number</span></div>
 <details><summary class="dim">As a table</summary><table class="mono" id="heattab"></table></details>
+<h2>Every day since the probe started</h2><div id="days"></div><p class="dim" id="daysnote"></p>
 <p class="dim" id="miss"></p>
 <h2>Latest runs</h2><table class="mono" id="latest"></table>
 <h2>What a month of other people's workflows showed</h2>
